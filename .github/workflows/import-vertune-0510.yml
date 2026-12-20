@@ -1,0 +1,57 @@
+name: Import verified Vertune 0.5.10 source
+on: workflow_dispatch
+permissions: {}
+
+jobs:
+  import:
+    if: github.repository == '7kz9/vertune-browser' && github.actor == '7kz9' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Import the exact published source to a review branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          url=https://github.com/7kz9/vertune-browser/releases/download/v0.5.10
+          curl --proto '=https' --proto-redir '=https' -fLsS --retry 2 -o "$tmp/browser.zip" "$url/Vertune-0.5.10-Source.zip"
+          curl --proto '=https' --proto-redir '=https' -fLsS --retry 2 -o "$tmp/installer.zip" "$url/Vertune-0.5.10-Installer-Source.zip"
+          (cd "$tmp" && printf '%s\n'             '26943e60042321d3dbb4ef231d9d053fde3275380deecac2be30fed5a065e33b  browser.zip'             '32bd3bb6c50f8ee53cb1e2f25ca448bf1e6b719356c4c3ab0711ce017db622bd  installer.zip' | sha256sum --check)
+          python3 - "$tmp" <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import sys
+          tmp = Path(sys.argv[1])
+          for archive, prefix, count in [('browser.zip', 'Vertune', 67), ('installer.zip', '', 13)]:
+              files = set()
+              with ZipFile(tmp/archive) as z:
+                  assert len(z.infolist()) == count and z.testzip() is None
+                  for entry in z.infolist():
+                      name = PurePosixPath(entry.filename)
+                      assert not name.is_absolute() and '\' not in entry.filename
+                      assert all(part not in ('..', '.') and not part.startswith('.') for part in name.parts)
+                      if prefix:
+                          assert name.parts[0] == prefix
+                          out = Path(*name.parts[1:])
+                          assert out.parts[0] in ('src', 'ui', 'tests', 'licenses', 'windows', 'release', 'ExampleExtension', 'README.md', 'LICENSE', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'Private.cmd', 'SafeMode.cmd')
+                          if out == Path('README.md'):
+                              out = Path('BUILD.md')
+                      else:
+                          out = Path('installer', *name.parts)
+                      assert out not in files and not entry.is_dir()
+                      assert (entry.external_attr >> 16) & 0o170000 in (0, 0o100000)
+                      assert out.resolve().is_relative_to(Path.cwd()) and not out.is_symlink()
+                      files.add(out)
+                      out.parent.mkdir(parents=True, exist_ok=True)
+                      out.write_bytes(z.read(entry))
+          assert Path('src/main.rs').is_file() and Path('installer/Vertune.nsi').is_file()
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- BUILD.md LICENSE Cargo.toml Cargo.lock build.rs Private.cmd SafeMode.cmd src ui tests licenses windows release ExampleExtension installer
+          git diff --cached --check -- . ':!*.svg'
+          git commit -m 'Import audited Vertune 0.5.10 source and MIT license'
+          git push origin HEAD:refs/heads/vertune/signpath-source
