@@ -1,0 +1,64 @@
+name: Build Windows x64 (unsigned)
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: debian:trixie-slim
+    env:
+      LC_ALL: C.UTF-8
+      TZ: UTC
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - name: Install build tools from Debian
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev pkg-config libssl-dev python3 unzip nsis 7zip binutils-mingw-w64-x86-64 gcc-mingw-w64-x86-64-posix
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust compiler and Windows x64 target
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          cd "$tmp"
+          base=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu
+          for file in rustup-init rustup-init.sha256; do
+            curl --proto '=https' --proto-redir '=https' -fLsS --retry 2 -o "$file" "$base/$file"
+          done
+          sha256sum --check rustup-init.sha256
+          chmod 755 rustup-init
+          ./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.100.1 --target x86_64-pc-windows-gnu
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Test, build and package the unsigned Windows artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib
+          rustc --edition 2021 --test src/drawer_geometry.rs -o "$RUNNER_TEMP/vertune-geometry-tests"
+          "$RUNNER_TEMP/vertune-geometry-tests"
+          x86_64-w64-mingw32-windres -J rc -O res -i windows/vertune.rc -o windows/vertune.res
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/vertune --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/toolchain -C link-arg=-Wl,--no-insert-timestamp"
+          cargo build --locked --release --target x86_64-pc-windows-gnu
+          loader=$(find "$HOME/.cargo/registry/src" -path '*/webview2-com-sys-0.33.0/x64/WebView2Loader.dll' -print -quit)
+          test -f "$loader"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          bin=target/x86_64-pc-windows-gnu/release/vertune.exe
+          python3 release/package_portable.py --exe "$bin" --loader "$loader" --dest "$GITHUB_WORKSPACE/dist"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          portable="$GITHUB_WORKSPACE/dist/Vertune-$version-Windows-x64.zip"
+          setup="$RUNNER_TEMP/Vertune-$version-Setup-Windows-x64.exe"
+          sum=$(sha256sum "$portable" | cut -d ' ' -f1)
+          python3 installer/test-setup-model.py
+          python3 installer/build.py --portable "$portable" --sha256 "$sum" --out "$setup"
+          python3 installer/package-delivery.py --exe "$setup" --portable "$portable" --sevenzip 7z --license-dir licenses --output-dir "$GITHUB_WORKSPACE/dist"
+          (cd "$GITHUB_WORKSPACE/dist" && sha256sum -- *.zip > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vertune-windows-x64-unsigned
+          path: dist/
+          if-no-files-found: error
