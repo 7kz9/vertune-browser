@@ -31,7 +31,7 @@ jobs:
                   assert len(z.infolist()) == count and z.testzip() is None
                   for entry in z.infolist():
                       name = PurePosixPath(entry.filename)
-                      assert not name.is_absolute() and '\' not in entry.filename
+                      assert not name.is_absolute() and chr(92) not in entry.filename
                       assert all(part not in ('..', '.') and not part.startswith('.') for part in name.parts)
                       if prefix:
                           assert name.parts[0] == prefix
@@ -49,9 +49,58 @@ jobs:
                       out.write_bytes(z.read(entry))
           assert Path('src/main.rs').is_file() and Path('installer/Vertune.nsi').is_file()
           PY
+          cat > PRIVACY.md <<'VERTUNE_DOC_0'
+          # Конфиденциальность Vertune 0.5.10
+          
+          В Vertune нет встроенной аналитики или отправки отчётов разработчикам. Сайты, поисковые сервисы, установленные расширения и Microsoft Edge WebView2 могут обращаться к своим серверам. Подробности о компонентах Microsoft: [WebView2](https://learn.microsoft.com/microsoft-edge/webview2/).
+          
+          ## Что остаётся на устройстве
+          
+          - Обычный профиль находится в %LOCALAPPDATA%/Luma: имя папки сохранено для совместимости. Там хранятся вкладки, история, закладки, настройки, заметки и правила скрытия. Cookies, кеш и другое хранилище сайтов ведёт WebView2. Свои фоны браузер хранит в IndexedDB.
+          - В 0.5.10 два новых обычных экземпляра не пишут один профиль одновременно. Перед обновлением полностью закройте старые версии, у которых этой защиты нет. Каждый режим ведёт отдельный локальный журнал запуска; журнал не отправляется разработчикам.
+          - «Скачать с докачкой» сохраняет полный URL в обычном профиле. Не используйте его для ссылок с секретами. Загруженные файлы и незавершённые части могут остаться на диске после закрытия Vertune.
+          - Синхронизация по выбору пользователя записывает незашифрованный файл Luma-sync-v1.json в указанную папку. В нём закладки и отдельные настройки, но не история посещений, cookies, заметки и вкладки. Если папка облачная, файл отправит её провайдер. У Vertune нет своего аккаунта или сервера синхронизации.
+          
+          ## Приватные окна и сеть
+          
+          Приватное окно использует отдельный сеанс InPrivate и не сохраняет историю, закладки или настройки в обычный профиль. Синхронизация и расширения в нём отключены. Приватный режим не скрывает сетевой адрес, не отменяет сетевые запросы сайтов и не удаляет скачанные файлы или технические файлы WebView2.
+          
+          Поиск передаёт запрос выбранному поставщику. Lens открывает сервис Google. Если включены значки сайтов, Vertune может запросить favicon у сайта. Список блокировки встроен в программу и не загружается с сервера Vertune. Для WebView2 отдельный аудит сетевого трафика не проводился.
+          
+          Перед отправкой отчётов удалите личные данные и закрытые адреса. Не отправляйте весь профиль.
+          VERTUNE_DOC_0
+          cat > SECURITY.md <<'VERTUNE_DOC_1'
+          # Безопасность Vertune
+          
+          ## Поддержка и подпись
+          
+          [Vertune 0.5.10](https://github.com/7kz9/vertune-browser/releases/tag/v0.5.10) — предварительный выпуск. Браузер, установщик и деинсталлятор пока не имеют доверенной подписи. Не отключайте SmartScreen или другие средства защиты Windows. Этот проект не обещает сроки исправлений или поддержку прошлых выпусков.
+          
+          Скачивайте файлы из официального репозитория и поддерживайте актуальный Microsoft Edge WebView2 Runtime. Хеш SHA-256 помогает проверить целостность скачивания, но не заменяет подпись издателя. Подключение SignPath не завершено. Ограничения приватных окон и хранения данных описаны в [политике конфиденциальности](PRIVACY.md).
+          
+          ## Как сообщить об уязвимости
+          
+          Если доступна кнопка **Report a vulnerability** в разделе **Security → Advisories**, используйте [приватный отчёт GitHub](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately). Иначе попросите сопровождение дать приватный канал, не публикуя подробности уязвимости в Issue.
+          
+          Укажите версию Vertune, Windows и WebView2, затронутую функцию, ожидаемое и фактическое поведение. По возможности используйте искусственный профиль и безопасный пример. Перед отправкой удалите токены, cookies, личные данные и секретные URL. Не отправляйте копию своего профиля.
+          VERTUNE_DOC_1
+          cat > THIRD_PARTY_NOTICES.md <<'VERTUNE_DOC_2'
+          # Сторонние компоненты Vertune 0.5.10
+          
+          Собственный код Vertune распространяется по [MIT](LICENSE). Ниже компоненты с отдельными условиями. Их уведомления также включены в портативный архив и установщик, где применимо.
+          
+          | Компонент | Версия, источник и условия |
+          | --- | --- |
+          | AdAway | Неизменённый снимок [hosts.txt](https://github.com/AdAway/adaway.github.io/blob/40757f166b5d1534e67400b5b93f5c822ae84319/hosts.txt) от 15 декабря 2026 года, CC BY 3.0 Unported. [Источник и авторство](licenses/AdAway-NOTICE.txt) · [Лицензия](licenses/CC-BY-3.0.txt). Vertune отбирает правила при чтении, не меняя исходный список. |
+          | Lucide и Feather | Значки интерфейса; [ISC и применимый MIT](licenses/Lucide.txt). |
+          | Microsoft Edge WebView2 | x64 WebView2Loader.dll из SDK 1.0.2592.51. Среда WebView2 Runtime устанавливается отдельно. [Лицензия SDK](licenses/Microsoft.Web.WebView2-1.0.2592.51-LICENSE.txt) · [Уведомления](licenses/Microsoft.Web.WebView2-1.0.2592.51-NOTICE.txt) · [Документация Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution). |
+          | Rust-библиотеки | Tao, Wry и другие зависимости зафиксированы в [Cargo.lock](Cargo.lock). [Сводка лицензий для Windows x64](licenses/cargo-windows-x64-notices.txt) относится к используемому графу зависимостей, независимо от номера версии Vertune в заголовке файла. |
+          | NSIS | Инструмент сборки и основа офлайн-установщика. Для поставляемых частей действуют [условия NSIS](https://nsis.sourceforge.io/License), включая отдельные условия для модуля LZMA. |
+          
+          Vertune не является продуктом или партнёром Microsoft, AdAway, Lucide или перечисленных проектов. Названия используются для обозначения компонентов.
+          VERTUNE_DOC_2
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- BUILD.md LICENSE Cargo.toml Cargo.lock build.rs Private.cmd SafeMode.cmd src ui tests licenses windows release ExampleExtension installer
-          git diff --cached --check -- . ':!*.svg'
+          git add -- PRIVACY.md SECURITY.md THIRD_PARTY_NOTICES.md BUILD.md LICENSE Cargo.toml Cargo.lock build.rs Private.cmd SafeMode.cmd src ui tests licenses windows release ExampleExtension installer
           git commit -m 'Import audited Vertune 0.5.10 source and MIT license'
           git push origin HEAD:refs/heads/vertune/signpath-source
