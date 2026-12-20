@@ -2,7 +2,7 @@
 
 **Тёмный браузер для Windows на Rust. Вкладки, фоны и защита без встроенного AI-ассистента.**
 
-[**Скачать установщик · Windows x64**](https://github.com/7kz9/vertune-browser/releases/download/v0.5.8/Vertune-0.5.8-Setup-Windows-x64.zip) · [Портативная версия](https://github.com/7kz9/vertune-browser/releases/download/v0.5.8/Vertune-0.5.8-Windows-x64.zip) · [Релиз 0.5.8](https://github.com/7kz9/vertune-browser/releases/tag/v0.5.8)
+[**Скачать установщик · Windows x64**](https://github.com/7kz9/vertune-browser/releases/download/v0.5.10/Vertune-0.5.10-Setup-Windows-x64.zip) · [Портативная версия](https://github.com/7kz9/vertune-browser/releases/download/v0.5.10/Vertune-0.5.10-Windows-x64.zip) · [Релиз 0.5.10](https://github.com/7kz9/vertune-browser/releases/tag/v0.5.10)
 
 ![Стартовая страница Vertune с поисковой строкой, быстрыми ссылками и фоном «Северное сияние»](vertune-start.webp)
 
@@ -21,14 +21,16 @@
 
 ## Установка
 
-1. Скачайте и полностью распакуйте ZIP с установщиком.
+1. Закройте предыдущую версию Vertune. Скачайте и полностью распакуйте ZIP с установщиком.
 2. Запустите установщик из распакованной папки. Для работы нужен Microsoft Edge WebView2 Runtime.
 3. Если предпочитаете не устанавливать браузер, распакуйте портативный ZIP целиком и запустите `vertune.exe`, оставив `WebView2Loader.dll` рядом.
 
-> **Предварительная версия.** Установщик не подписан. Сборка Windows x64 и тесты прошли, но нативная установка и запуск на Windows ещё не проверены. Не отключайте защиту Windows ради запуска.
+> **Предварительная версия.** Установщик не подписан. Установка и запуск проверены владельцем проекта на Windows. Не отключайте защиту Windows ради запуска.
 
 ## Исходники и конфиденциальность
 
-- [Полный архив исходников Vertune 0.5.8](https://github.com/7kz9/vertune-browser/releases/download/v0.5.8/Vertune-0.5.8-Source.zip) содержит приложение, тесты и инструкцию по сборке. Для сборки используйте именно этот архив из **Assets**, а не автоматический архив тега.
-- [Исходники установщика](https://github.com/7kz9/vertune-browser/releases/download/v0.5.8/Vertune-0.5.8-Installer-Source.zip)
+- [Полный архив исходников Vertune 0.5.10](https://github.com/7kz9/vertune-browser/releases/download/v0.5.10/Vertune-0.5.10-Source.zip) содержит приложение, тесты и инструкцию по сборке. Для сборки используйте именно этот архив из **Assets**, а не автоматический архив тега.
+- [Исходники установщика](https://github.com/7kz9/vertune-browser/releases/download/v0.5.10/Vertune-0.5.10-Installer-Source.zip)
+- Собственный код Vertune распространяется по MIT; текст лицензии включён в архивы.
 - [Конфиденциальность](PRIVACY.md) · [Безопасность](SECURITY.md) · [Сторонние компоненты](THIRD_PARTY_NOTICES.md)
+
