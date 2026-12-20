@@ -1,0 +1,7 @@
+# High-confidence markers only: provider-specific ad slots and dedicated ad frames.
+# No generic .ad, sponsored labels, arbitrary data attributes or whole site layout rules.
+ins.adsbygoogle[data-ad-client^="ca-pub-"][data-ad-slot]
+iframe[src^="https://googleads.g.doubleclick.net/pagead/"]
+iframe[src^="//googleads.g.doubleclick.net/pagead/"]
+iframe[src^="https://tpc.googlesyndication.com/safeframe/"]
+iframe[src^="//tpc.googlesyndication.com/safeframe/"]

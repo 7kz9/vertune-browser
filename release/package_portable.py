@@ -52,7 +52,10 @@ def main():
     items = {'vertune.exe': exe, 'WebView2Loader.dll': loader,
              'vertune.ico': (root/'windows/vertune.ico').read_bytes(),
              'SmokeTest.ps1': (root/'release/SmokeTest.ps1').read_bytes()}
-    for name in ['README.md','LICENSE','Private.cmd','SafeMode.cmd']:
+    # Repository README links to the latest *published* release. Keep a test
+    # package self-contained and use the guide from the exact source revision.
+    items['README.md'] = (root/'BUILD.md').read_bytes()
+    for name in ['LICENSE','Private.cmd','SafeMode.cmd']:
         items[name] = (root/name).read_bytes()
     for directory in ['ExampleExtension','licenses']:
         for p in (root/directory).rglob('*'):

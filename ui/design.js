@@ -43,6 +43,7 @@ const scenes = {
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 function paintTheme() {
   const body = document.body;
+  body.dataset.chrome = state.chromeStyle === 'classic' ? 'classic' : 'graphite';
   body.classList.toggle('still', state.eco || !state.motion || reduced.matches || !!mode.safe);
   body.classList.toggle('drift', !!state.ambient && !body.classList.contains('still'));
   body.style.setProperty('--shade', Math.min(75, Math.max(0, Number(state.shade) || 0)) / 100);
@@ -135,6 +136,14 @@ function options(label, values, selected, onchange, kind = 'choices') {
   return group;
 }
 function appearance() {
+  const skins = { graphite: 'Графит', classic: 'Классика' };
+  options('Оформление браузера', skins, state.chromeStyle, (value) => {
+    state.chromeStyle = value;
+    paintTheme();
+    save();
+  });
+  switching('Режим «Фокус»', 'panel-left-close', focusTabs, setFocusMode).id = 'focusModeSwitch';
+  note('Скрывает ряд вкладок в этом окне. Ctrl+Shift+F включает и выключает режим, Ctrl+Shift+A открывает поиск по вкладкам.');
   options(
     'Фон новой вкладки',
     scenes,

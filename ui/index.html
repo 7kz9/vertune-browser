@@ -3,12 +3,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; form-action 'none'; base-uri 'none'">
 <title>Vertune</title><style>/*CSS*/</style></head>
-<body>
+<body data-chrome="graphite">
 <div id="titlebar">
  <button id="showLeftSidebar" type="button" class="sidebar-quick" data-sidebar-toggle aria-controls="leftSidebar" aria-expanded="false" aria-label="Показать левую боковую панель" title="Показать левую боковую панель" data-icon="panel-left-open" hidden></button>
- <button id="tabs" data-panel="tabs" title="Вкладки"><span id="count">1</span><i data-icon="chevron-down"></i></button>
+ <button id="tabs" data-panel="tabs" title="Поиск по вкладкам (Ctrl+Shift+A)" aria-keyshortcuts="Control+Shift+A"><span id="tabControlLabel" hidden>Вкладки</span><span id="count">1</span><i data-icon="chevron-down"></i></button>
  <div id="strip" role="tablist"></div>
  <button id="new" title="Новая вкладка" data-icon="plus"></button>
+ <span id="focusCaption" hidden></span>
+ <button id="leaveFocus" type="button" aria-keyshortcuts="Control+Shift+F" title="Выйти из фокуса (Ctrl+Shift+F)" hidden>Выйти из фокуса</button>
  <span id="recoveryNotice" hidden role="status" title="Профиль не удалось прочитать полностью. В этом окне изменения профиля не сохраняются.">Профиль только для чтения</span>
  <button id="cosmeticPickerStatus" type="button" class="picker-status" hidden title="Отменить выбор элемента">Выбор: нажмите на элемент · Отмена</button>
  <div id="drag" title="Перетащите окно"></div>
@@ -58,7 +60,7 @@
  </div>
  <button id="custom" data-drawer-side="right" data-panel="design" title="Настроить оформление" data-icon="sliders-horizontal"></button>
 </main>
-<aside id="drawer" hidden><div class="head"><h2 id="heading"></h2><button id="dismiss" title="Закрыть панель" data-icon="x"></button></div><div id="content"></div></aside>
+<aside id="drawer" aria-labelledby="heading" hidden><div class="head"><h2 id="heading"></h2><button id="dismiss" title="Закрыть панель" data-icon="x"></button></div><div id="content"></div></aside>
 
 <div id="toast" hidden></div>
 <script>

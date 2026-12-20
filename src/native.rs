@@ -119,9 +119,16 @@ pub fn shortcuts(view: &WebView, tab: u64, proxy: crate::Proxy) -> windows::core
                     }
                 } else if tab != 0
                     && ((!shift && matches!(key, 72 | 76 | 84 | 74 | 9))
-                        || (shift && matches!(key, 9 | 65 | 78 | 84)))
+                        || (shift && matches!(key, 9 | 65 | 70 | 78 | 84)))
                 {
                     args.SetHandled(true)?;
+                    if shift && key == u32::from(b'F') {
+                        let mut physical = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+                        args.PhysicalKeyStatus(&mut physical)?;
+                        if physical.WasKeyDown.as_bool() {
+                            return Ok(());
+                        }
+                    }
                     let _ = proxy.send_event(serde_json::json!(["shortcut", tab, key, shift]));
                 }
                 Ok(())

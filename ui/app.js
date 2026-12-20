@@ -31,6 +31,7 @@ const defaults = () => ({
   notes: '',
   profile: 'Локальный профиль',
   bg: 'fjord',
+  chromeStyle: 'graphite',
   motion: true,
   ambient: true,
   shade: 26,
@@ -38,6 +39,7 @@ const defaults = () => ({
   icons: false,
   block: true,
   delay: '15',
+  sleepExceptions: [],
   pending:[],leftSidebar:true,vertical:false,eco:false,adaptive:true,sites: {}, exceptions:[],
   collapsed: [],
   dir: '',
@@ -68,6 +70,8 @@ let state = defaults(),
   saveTimer,
   toastTimer,
   ready = false;
+// Focus is a window mode, not a profile setting.
+let focusTabs = false;
 const failedTabs = new Set();
 const cache = new Map(),
   loading = new Set();
@@ -124,6 +128,8 @@ function sync() {
   if (!t) return;
   tint();drawTabs();updateShieldState();
   $('count').textContent = state.tabs.length;
+  $('tabs').setAttribute('aria-label', 'Поиск по вкладкам · ' + state.tabs.length);
+  $('focusCaption').textContent = $('focusCaption').title = title(t);
   const failed = failedTabs.has(t.id);
   $('start').hidden = !!t.url && !failed;
   $('pageFailure').hidden = !failed;
@@ -143,6 +149,7 @@ function select(t, cmd = 'show') {
   hide();
   $('address').blur();
   if (state.active !== t.id && current()) lastUsed.set(state.active, Date.now());
+  if (splitId && splitId !== t.id) lastUsed.set(splitId, Date.now());
   splitId=0;state.active = t.id;
   sleeping.delete(t.id);
   live.add(t.id);
@@ -172,6 +179,8 @@ function closeTab(t) {
   failedTabs.delete(t.id);
   live.delete(t.id);
   sleeping.delete(t.id);
+  sleepPending.delete(t.id);
+  tabAudio.delete(t.id);
   lastUsed.delete(t.id);
   if(splitId===t.id)splitId=0;send('close', null, t.id);
   if (!state.tabs.length) add();
@@ -207,6 +216,7 @@ function enterRecovery() {
 }
 function mountSession(saved) {
   state = { ...defaults(), ...saved };
+  state.sleepExceptions = mode.private || mode.safe ? [] : cleanSleepExceptions(state.sleepExceptions);
   const ids = new Set();
   const tabs = state.tabs.filter(t => {
     if (!validStoredTab(t) || ids.has(t.id)) return false;
@@ -475,6 +485,7 @@ function openPanel(key, trigger = null, side = null) {
   panel = key;
   panelSide = nextSide;
   drawer.dataset.side = nextSide;
+  drawer.dataset.panel = key;
   setPanelPolling();
   drawer.hidden = false;
   document.querySelectorAll('[data-panel]').forEach((b) => {
@@ -599,12 +610,26 @@ function render() {
       input.id = 'findTab';
       input.oninput = filterTabs;
       input.onkeydown = e => {
-        if (e.key === 'Enter' && !e.isComposing)
-          $('tabResults').querySelector('.row:not([hidden]) button')?.click();
+        if (e.isComposing || !['Enter', 'ArrowDown'].includes(e.key)) return;
+        const first = $('tabResults').querySelector('.row:not([hidden]) button');
+        if (!first) return;
+        e.preventDefault();
+        if (e.key === 'Enter') first.click();
+        else first.focus();
       };
       action('history', 'Вернуть закрытую вкладку', reopen).id = 'reopenTab';
       action('plus', 'Новая вкладка', () => add());
-      append(el('div')).id = 'tabResults';
+      const results = append(el('div'));
+      results.id = 'tabResults';
+      results.onkeydown = e => {
+        if (e.isComposing || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        const buttons = Array.from(results.querySelectorAll('.row:not([hidden]) button:first-child'));
+        const i = buttons.indexOf(e.target);
+        if (i < 0) return;
+        e.preventDefault();
+        if (e.key === 'ArrowUp') (buttons[i - 1] || input).focus();
+        else buttons[i + 1]?.focus();
+      };
       note('Ничего не найдено').id = 'emptyTabs';
       refreshTabList();
       input.focus();
@@ -803,10 +828,20 @@ document.onkeydown = (e) => {
   }
   if (e.key === 'Escape') {
     if (cosmeticPending?.kind === 'pick') cosmeticInvalidate();
+    const returnToTabs = panel === 'tabs';
     hide();
     $('address').blur();
+    if (returnToTabs) $('tabs').focus();
   }
-  if(e.ctrlKey&&e.shiftKey&&e.code==='KeyA'){e.preventDefault();openToolbarPanel('tabs');return}
+  if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && !e.isComposing &&
+      ['KeyA', 'KeyF'].includes(e.code)) {
+    e.preventDefault();
+    if (!e.repeat) {
+      if (e.code === 'KeyA') openToolbarPanel('tabs');
+      else toggleFocusMode();
+    }
+    return;
+  }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyT') {
     e.preventDefault();
     reopen();
