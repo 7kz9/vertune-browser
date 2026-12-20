@@ -1,0 +1,21 @@
+[package]
+name = "vertune"
+version = "0.5.4"
+edition = "2021"
+
+[dependencies]
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+
+url = "2"
+tokio = {version = "1", features = ["rt-multi-thread", "sync", "time"]}
+reqwest = {version = "0.12", default-features = false, features = ["native-tls","json"]}
+base64 = "0.22"
+[target.'cfg(windows)'.dependencies]
+tao = "0.30"
+wry = "0.47"
+windows = { version = "0.58", features = ["Win32_Graphics_Gdi","Win32_System_ProcessStatus","Win32_System_Threading","Win32_System_Com","Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse"] }
+webview2-com = "0.33"
+
+[profile.release]
+strip = true

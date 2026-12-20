@@ -1,0 +1,48 @@
+# Build and release output
+/target/
+/dist/
+/release/dist-*/
+/release/out/
+/build/
+*.zip
+*.exe
+*.dll
+*.pdb
+*.msix
+*.appinstaller
+
+# Local credentials, certificates and settings
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.p12
+*.key
+/.cargo/credentials
+/.cargo/credentials.toml
+/.vscode/
+/.idea/
+
+# Local profiles, logs, downloads and test output
+/state.json
+/previous.json
+/WebView2/
+/VertuneProfile/
+/user-data/
+*.log
+*.part
+.luma-resume-*
+файл синхронизации
+/playwright-report/
+/test-results/
+__pycache__/
+*.pyc
+
+# Editor and OS files
+*.orig
+*.rej
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
