@@ -1,0 +1,3 @@
+body{background:#211c34!important;color:#efeaff!important}
+body::before{content:'Vertune · Example theme';display:block;background:#c4b5fd;color:#211c34;padding:12px 18px;font:600 16px system-ui;border-radius:12px}
+a{color:#c4b5fd!important}

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; form-action 'none'; base-uri 'none'">
+<title>Vertune</title><style>/*CSS*/</style></head>
+<body>
+<div id="titlebar">
+ <button id="showLeftSidebar" type="button" class="sidebar-quick" data-sidebar-toggle aria-controls="leftSidebar" aria-expanded="false" aria-label="Показать левую боковую панель" title="Показать левую боковую панель" data-icon="panel-left-open" hidden></button>
+ <button id="tabs" data-panel="tabs" title="Вкладки"><span id="count">1</span><i data-icon="chevron-down"></i></button>
+ <div id="strip" role="tablist"></div>
+ <button id="new" title="Новая вкладка" data-icon="plus"></button>
+ <span id="recoveryNotice" hidden role="status" title="Профиль не удалось прочитать полностью. В этом окне изменения профиля не сохраняются.">Профиль только для чтения</span>
+ <button id="cosmeticPickerStatus" type="button" class="picker-status" hidden title="Отменить выбор элемента">Выбор: нажмите на элемент · Отмена</button>
+ <div id="drag" title="Перетащите окно"></div>
+ <button id="min" title="Свернуть" data-icon="minus"></button>
+ <button id="max" title="Развернуть" data-icon="square"></button>
+ <button id="quit" title="Закрыть" data-icon="x"></button>
+</div>
+<header>
+ <button id="back" title="Назад" data-icon="arrow-left"></button>
+ <button id="forward" title="Вперёд" data-icon="arrow-right"></button>
+ <button id="home" title="Домой" data-icon="house"></button>
+ <button id="reload" title="Обновить" data-icon="rotate-cw"></button>
+ <form id="omni"><i id="protocol" data-icon="search"></i><input id="address" placeholder="Введите запрос или адрес" aria-label="Адрес" spellcheck="false" autocomplete="off"><button type="button" id="star" title="Добавить в избранное" data-icon="star"></button></form>
+ <button id="shield" data-drawer-side="right" data-panel="privacy" title="Блокировка рекламы и разрешения" data-icon="shield-check"></button>
+ <button data-drawer-side="right" data-panel="extensions" title="Расширения" data-icon="puzzle"></button>
+ <button id="private" title="Приватное окно" data-icon="eye-off"></button>
+ <button id="downloadsButton" data-drawer-side="right" data-panel="downloads" title="Загрузки" data-icon="download" aria-label="Загрузки" aria-describedby="downloadStatus"></button>
+ <span id="downloadStatus" role="status" aria-live="polite"></span>
+ <button id="profile" data-drawer-side="right" data-panel="profile" title="Локальный профиль">Л</button>
+ <button data-drawer-side="right" data-panel="settings" title="Меню" data-icon="menu"></button>
+</header>
+<nav id="leftSidebar" aria-label="Левая боковая панель">
+ <button id="hideLeftSidebar" type="button" class="sidebar-quick" data-sidebar-toggle aria-controls="leftSidebar" aria-expanded="true" aria-label="Скрыть левую боковую панель" title="Скрыть левую боковую панель" data-icon="panel-left-close"></button>
+ <button data-panel="memory" title="Память и спящие вкладки" data-icon="cpu"></button>
+ <button data-panel="notes" title="Заметки" data-icon="notebook-pen"></button>
+ <div class="rule"></div>
+ <button data-panel="favorites" title="Избранное" data-icon="star"></button>
+ <button data-panel="history" title="История" data-icon="history"></button>
+ <button data-panel="settings" title="Настройки" data-icon="settings"></button>
+</nav>
+<main id="start">
+ <div id="landscape" aria-hidden="true"><div class="wall"></div><div class="light"></div></div>
+ <div class="stage">
+ <div class="center">
+ <div class="brand"><img src="/art/mark.png" alt="" width="58" height="58">Vertune</div>
+ <div id="pageFailure" role="status" hidden><strong>Не удалось открыть страницу</strong><span id="failedAddress"></span><button type="button" id="retryPage">Повторить</button></div>
+ <div class="glow"><form id="search">
+ <i data-icon="search"></i>
+ <input id="q" placeholder="Введите запрос или адрес" aria-label="Поиск" autocomplete="off">
+ <button type="button" id="voice" title="Голосовой ввод" data-icon="mic"></button>
+ <button type="button" id="lens" title="Поиск по картинке в Google Lens" data-icon="scan-line"></button>
+
+ <button id="submit" title="Перейти" data-icon="arrow-up"></button>
+ </form></div>
+ <div id="tiles"></div>
+ </div>
+ </div>
+ <button id="custom" data-drawer-side="right" data-panel="design" title="Настроить оформление" data-icon="sliders-horizontal"></button>
+</main>
+<aside id="drawer" hidden><div class="head"><h2 id="heading"></h2><button id="dismiss" title="Закрыть панель" data-icon="x"></button></div><div id="content"></div></aside>
+
+<div id="toast" hidden></div>
+<script>
+window.addEventListener('error', e => {
+  window.ipc?.postMessage(JSON.stringify(['ui_error',0,e.lineno || 0]));
+});
+</script>
+<script>/*ICONS*/</script><script>/*APP*/</script><script>/*DESIGN*/</script><script>/*FEATURES*/</script>
+</body></html>
