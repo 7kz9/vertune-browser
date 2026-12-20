@@ -1,0 +1,15 @@
+AdAway default blocklist, by Kicelo, Dominik Schuermann and AdAway contributors.
+Copyright is retained by its respective contributors. Creative Commons
+Attribution 3.0 Unported: https://creativecommons.org/licenses/by/3.0/
+The complete license is provided in CC-BY-3.0.txt.
+
+Project: https://github.com/AdAway/adaway.github.io
+Source snapshot: https://github.com/AdAway/adaway.github.io/blob/40757f166b5d1534e67400b5b93f5c822ae84319/hosts.txt
+Commit: 40757f166b5d1534e67400b5b93f5c822ae84319 (2026-12-15)
+SHA-256 of unmodified AdAway-hosts.txt:
+ab12df220d2c20e659b66e65f8a015cb4c6eafa863d7312c605d7efefbe93d55
+
+The bundled text is unmodified. At runtime Vertune ignores comments, accepts
+only sink-address records and valid domain names, deduplicates entries and
+matches those domains at DNS label boundaries. Vertune also has separate
+first-party fallback rules. This use does not imply endorsement by AdAway.
