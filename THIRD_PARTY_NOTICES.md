@@ -1,9 +1,13 @@
-# Сторонние компоненты Vertune
+# Сторонние компоненты Vertune 0.5.10
 
-Лицензии и уведомления для распространяемых файлов находятся в папке `licenses/`:
+Собственный код Vertune распространяется по [MIT](LICENSE). Ниже компоненты с отдельными условиями. Их уведомления также включены в портативный архив и установщик, где применимо.
 
-- `Lucide.txt` содержит ISC и применимый MIT-текст для значков на основе Feather.
-- `Microsoft.Web.WebView2-1.0.2592.51-LICENSE.txt` и `Microsoft.Web.WebView2-1.0.2592.51-NOTICE.txt` относятся к распространяемому DLL загрузчика WebView2. Этот DLL совпадает с соответствующим x64-файлом официального пакета Microsoft. [Порядок распространения WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution).
-- `cargo-windows-x64-notices.txt` содержит уведомления для зависимостей Rust, выявленных по целевому графу Windows x64.
+| Компонент | Версия, источник и условия |
+| --- | --- |
+| AdAway | Неизменённый снимок [hosts.txt](https://github.com/AdAway/adaway.github.io/blob/40757f166b5d1534e67400b5b93f5c822ae84319/hosts.txt) от 15 декабря 2026 года, CC BY 3.0 Unported. [Источник и авторство](licenses/AdAway-NOTICE.txt) · [Лицензия](licenses/CC-BY-3.0.txt). Vertune отбирает правила при чтении, не меняя исходный список. |
+| Lucide и Feather | Значки интерфейса; [ISC и применимый MIT](licenses/Lucide.txt). |
+| Microsoft Edge WebView2 | x64 WebView2Loader.dll из SDK 1.0.2592.51. Среда WebView2 Runtime устанавливается отдельно. [Лицензия SDK](licenses/Microsoft.Web.WebView2-1.0.2592.51-LICENSE.txt) · [Уведомления](licenses/Microsoft.Web.WebView2-1.0.2592.51-NOTICE.txt) · [Документация Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution). |
+| Rust-библиотеки | Tao, Wry и другие зависимости зафиксированы в [Cargo.lock](Cargo.lock). [Сводка лицензий для Windows x64](licenses/cargo-windows-x64-notices.txt) относится к используемому графу зависимостей, независимо от номера версии Vertune в заголовке файла. |
+| NSIS | Инструмент сборки и основа офлайн-установщика. Для поставляемых частей действуют [условия NSIS](https://nsis.sourceforge.io/License), включая отдельные условия для модуля LZMA. |
 
-Собственный знак Vertune и нейтральные значки быстрых ссылок не обозначают партнёрство с владельцами сайтов. Эти уведомления не задают лицензию самого проекта.
+Vertune не является продуктом или партнёром Microsoft, AdAway, Lucide или перечисленных проектов. Названия используются для обозначения компонентов.
