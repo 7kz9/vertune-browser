@@ -39,7 +39,7 @@ with sync_playwright() as pw:
     expr=src[src.index('r#"(({{host,selectors,generation'):].split('"#);',1)[0][3:]
     import json
     def apply(host, selectors, generation):
-        script=expr.replace('{{','{').replace('}}','}').replace('{args}',json.dumps(dict(host=host,selectors=selectors,generation=generation)))
+        script=expr.replace('{{','{').replace('}}','}').replace('{args}',json.dumps(dict(host=host,origin=site.rstrip('/'),selectors=selectors,generation=generation)))
         ret=cdp.send('Runtime.evaluate',{'contextId':world(),'expression':script,'returnByValue':True})
         assert 'exceptionDetails' not in ret,ret
     apply('wrong.example',['#sponsorBox'],1)

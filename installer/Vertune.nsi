@@ -3,6 +3,7 @@ Target amd64-unicode
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
+!include "WinMessages.nsh"
 !include "MUI2.nsh"
 
 !ifndef PAYLOAD
@@ -12,11 +13,11 @@ Target amd64-unicode
   !error "Provide output EXE path"
 !endif
 
-!define PRODUCT "Vertune 0.5.10"
-!define VERSION "0.5.10"
-!define APPKEY "Software\Vertune\Installer\0.5.10"
-!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Vertune.Browser.0.5.10"
-!define INSTAPP "$LOCALAPPDATA\Programs\Vertune\0.5.10"
+!define PRODUCT "Vertune 0.6.0"
+!define VERSION "0.6.0"
+!define APPKEY "Software\Vertune\Installer\0.6.0"
+!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Vertune.Browser.0.6.0"
+!define INSTAPP "$LOCALAPPDATA\Programs\Vertune\0.6.0"
 !define STARTAPP "$SMPROGRAMS\Vertune.lnk"
 !ifndef ART
   !define ART "${__FILEDIR__}/art"
@@ -33,6 +34,10 @@ Var LinkOwner
 Var ShortcutTemp
 Var ShortcutScratch
 Var SetupStatus
+Var FolderIssue
+Var SuggestedDir
+Var SuggestionParent
+Var SuggestionIndex
 
 Name "${PRODUCT} (Windows x64)"
 OutFile "${OUTPUT}"
@@ -43,11 +48,11 @@ CRCCheck force
 ShowInstDetails show
 ShowUninstDetails show
 BrandingText "Vertune"
-VIProductVersion "0.5.10.0"
+VIProductVersion "0.6.0.0"
 VIAddVersionKey "ProductName" "Vertune"
-VIAddVersionKey "FileDescription" "Vertune 0.5.10 Windows x64 setup"
-VIAddVersionKey "FileVersion" "0.5.10"
-VIAddVersionKey "ProductVersion" "0.5.10"
+VIAddVersionKey "FileDescription" "Vertune 0.6.0 Windows x64 setup"
+VIAddVersionKey "FileVersion" "0.6.0"
+VIAddVersionKey "ProductVersion" "0.6.0"
 VIAddVersionKey "LegalCopyright" "Vertune contributors"
 !define MUI_ICON "${PAYLOAD}/vertune.ico"
 !define MUI_UNICON "${PAYLOAD}/vertune.ico"
@@ -68,7 +73,7 @@ VIAddVersionKey "LegalCopyright" "Vertune contributors"
 !define MUI_PAGE_HEADER_SUBTEXT "$(FolderSubtitle)"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(FolderBody)"
 !define MUI_DIRECTORYPAGE_TEXT_DESTINATION "$(FolderLabel)"
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ConfirmDirectory
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryPageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 
 !define MUI_PAGE_HEADER_TEXT "$(ProgressTitle)"
@@ -117,10 +122,12 @@ FunctionEnd
 
 # Check each component in the canonical local path, not only the leaf. Do not
 # follow reparse points, or let Setup land inside the browser's data profile.
-# $0 = path; $1 = valid (1/0). Also uses $2, $3, $8, $9.
+# $0 = path; $1 = valid (1/0); $FolderIssue = localized reason on failure.
+# Also uses $2, $3, $8, $9.
 !macro DefinePathCheck prefix
 Function ${prefix}SafePath
   StrCpy $1 0
+  StrCpy $FolderIssue "$(LocalFolder)"
   StrCpy $2 $0 2 1
   StrCmp $2 ":\" 0 done
   StrCpy $2 $0 3
@@ -130,26 +137,26 @@ Function ${prefix}SafePath
 local:
   StrCpy $2 $0
 again:
-  StrCmp $2 "$LOCALAPPDATA\Luma" done
-  StrCmp $2 "$LOCALAPPDATA\Vertune" done
+  StrCmp $2 "$LOCALAPPDATA\Luma" profile
+  StrCmp $2 "$LOCALAPPDATA\Vertune" profile
   System::Call 'kernel32::GetFileAttributesW(w r2)i.r3 ?e'
   Pop $9
   IntCmp $3 -1 missing check_attributes check_attributes
 check_attributes:
   IntOp $3 $3 & 0x410
-  StrCmp $3 16 0 done # normal directory, not a file or reparse point
+  StrCmp $3 16 0 non_directory # normal directory, not a file or reparse point
   # On an undersized buffer Win32 returns the required length, including
   # the terminator. Never use missing/truncated text for profile exclusion.
   System::Call 'kernel32::GetLongPathNameW(w r2,w .r8,i ${NSIS_MAX_STRLEN})i.r9'
-  IntCmp $9 0 done done
-  IntCmp $9 ${NSIS_MAX_STRLEN} done long_path_ok done
+  IntCmp $9 0 path_unreadable path_unreadable
+  IntCmp $9 ${NSIS_MAX_STRLEN} path_unreadable long_path_ok path_unreadable
 long_path_ok:
-  StrCmp $8 "$LOCALAPPDATA\Luma" done
-  StrCmp $8 "$LOCALAPPDATA\Vertune" done
+  StrCmp $8 "$LOCALAPPDATA\Luma" profile
+  StrCmp $8 "$LOCALAPPDATA\Vertune" profile
   Goto next_component
 missing:
   StrCmp $9 2 next_component
-  StrCmp $9 3 0 done
+  StrCmp $9 3 0 attributes_error
 next_component:
   StrLen $3 $2
   IntCmp $3 3 valid done
@@ -159,8 +166,25 @@ next_component:
 drive:
   StrCpy $2 "$2\"
   Goto again
+non_directory:
+  StrCmp $3 0 file_component
+  StrCpy $FolderIssue "$(FolderLink)"
+  Goto done
+file_component:
+  StrCpy $FolderIssue "$(FolderFile)"
+  Goto done
+profile:
+  StrCpy $FolderIssue "$(FolderProfile)"
+  Goto done
+attributes_error:
+  StrCpy $FolderIssue "$(InspectFailed)"
+  Goto done
+path_unreadable:
+  StrCpy $FolderIssue "$(CannotVerifyFolder)"
+  Goto done
 valid:
   StrCpy $1 1
+  StrCpy $FolderIssue ""
 done:
 FunctionEnd
 !macroend
@@ -222,21 +246,22 @@ Function .onInit
 fresh:
 FunctionEnd
 
-Function ConfirmDirectory
-  StrCpy $0 $INSTDIR
+# $0 = requested path on entry, normalized path on return.
+# $FolderIssue = localized error text or empty; $1 = 2 only when occupied.
+# Keep this read-only so both the UI and the install section can use it.
+Function ValidateDirectory
   Call NormalizePath
-  StrCmp $1 "" unsafe_path
-  StrCpy $INSTDIR $1
-  StrLen $0 $INSTDIR
-  IntCmp $0 3 unsafe_path unsafe_path
+  StrCmp $1 "" invalid_path
+  StrCpy $0 $1
+  StrLen $2 $0
+  IntCmp $2 3 drive_root invalid_path
   # The longest staged filename still has to fit Win32's normal MAX_PATH.
-  IntCmp $0 180 path_length_ok path_length_ok long_install_path
+  IntCmp $2 180 path_length_ok path_length_ok long_install_path
 path_length_ok:
-  StrCpy $0 $INSTDIR
   Call SafePath
-  StrCmp $1 1 0 unsafe_path
+  StrCmp $1 1 0 done
   # The exact directory may be missing, even if several ancestors are missing.
-  StrCpy $2 $INSTDIR
+  StrCpy $2 $0
   System::Call 'kernel32::GetFileAttributesW(w r2)i.r3 ?e'
   Pop $9
   IntCmp $3 -1 leaf_missing inspect_dir inspect_dir
@@ -248,8 +273,8 @@ inspect_dir:
   # WIN32_FIND_DATAW has eleven DWORDs before cFileName[260].
   System::Alloc 592
   Pop $5
-  StrCmp $5 0 inspect_failed
-  StrCpy $2 "$INSTDIR\*"
+  StrCmp $5 0 cannot_verify
+  StrCpy $2 "$0\*"
   System::Call 'kernel32::FindFirstFileW(w r2,p r5)p.r7 ?e'
   Pop $9
   StrCmp $7 -1 first_error
@@ -274,23 +299,91 @@ first_error:
   StrCmp $9 2 available
   StrCmp $9 18 available inspect_failed
 available:
+  StrCpy $1 1
+  StrCpy $FolderIssue ""
   Return
 occupied:
-  MessageBox MB_OK|MB_ICONSTOP "$(Occupied)" /SD IDOK
-  SetErrorLevel 2
-  Abort
+  StrCpy $1 2
+  StrCpy $FolderIssue "$(Occupied)"
+  Return
+cannot_verify:
+  StrCpy $FolderIssue "$(CannotVerifyFolder)"
+  Goto failed
 inspect_failed:
-  MessageBox MB_OK|MB_ICONSTOP "$(InspectFailed)" /SD IDOK
-  SetErrorLevel 2
-  Abort
+  StrCpy $FolderIssue "$(InspectFailed)"
+  Goto failed
 long_install_path:
-  MessageBox MB_OK|MB_ICONSTOP "$(LongFolder)" /SD IDOK
+  StrCpy $FolderIssue "$(LongFolder)"
+  Goto failed
+drive_root:
+  StrCpy $FolderIssue "$(DriveRoot)"
+  Goto failed
+invalid_path:
+  StrCpy $FolderIssue "$(InvalidFolder)"
+failed:
+  StrCpy $1 0
+done:
+FunctionEnd
+
+# Look for a new child, not an existing file/directory. This does not create
+# or reserve anything. Revalidation at install time still guards against races.
+Function SuggestNewDirectory
+  StrCpy $SuggestedDir ""
+  StrCpy $SuggestionParent $0
+  StrCpy $2 $0 1 -1
+  StrCmp $2 "\" 0 +2
+  StrCpy $SuggestionParent $0 -1
+  StrCpy $SuggestionIndex 1
+try:
+  StrCpy $0 "$SuggestionParent\Vertune"
+  StrCmp $SuggestionIndex 1 check
+  StrCpy $0 "$0-$SuggestionIndex"
+check:
+  Call ValidateDirectory
+  StrCmp $1 1 0 next
+  System::Call 'kernel32::GetFileAttributesW(w r0)i.r3 ?e'
+  Pop $9
+  IntCmp $3 -1 missing next next
+missing:
+  StrCmp $9 2 0 next # filename absent, parent still exists
+  StrCpy $SuggestedDir $0
+  Return
+next:
+  IntOp $SuggestionIndex $SuggestionIndex + 1
+  IntCmp $SuggestionIndex 10 try try
+FunctionEnd
+
+Function DirectoryPageLeave
+  StrCpy $0 $INSTDIR
+  Call ValidateDirectory
+  StrCmp $1 1 done
+  StrCmp $1 2 0 rejected
+  Call SuggestNewDirectory
+  StrCpy $FolderIssue "$(Occupied)"
+  StrCmp $SuggestedDir "" rejected
+  MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(OfferFolder)" /SD IDNO IDYES select
+  Abort
+select:
+  # Update the native field too: NSIS rereads it on page changes.
+  StrCpy $INSTDIR $SuggestedDir
+  SendMessage $mui.DirectoryPage.Directory ${WM_SETTEXT} 0 "STR:$SuggestedDir"
+  # Stay on this page even after accepting. The user still clicks Install.
+  Abort
+rejected:
+  MessageBox MB_OK|MB_ICONSTOP "$FolderIssue" /SD IDOK
+  Abort
+done:
+FunctionEnd
+
+Function ConfirmDirectory
+  StrCpy $0 $INSTDIR
+  Call ValidateDirectory
+  StrCmp $1 1 accepted
+  MessageBox MB_OK|MB_ICONSTOP "$FolderIssue" /SD IDOK
   SetErrorLevel 2
   Abort
-unsafe_path:
-  MessageBox MB_OK|MB_ICONSTOP "$(UnsafeFolder)" /SD IDOK
-  SetErrorLevel 2
-  Abort
+accepted:
+  StrCpy $INSTDIR $0
 FunctionEnd
 
 !include "${__FILEDIR__}/Install.nsh"

@@ -124,9 +124,9 @@ with sync_playwright() as pw:
     p.click('[data-panel=memory]')
     js("receive(['memory',0,{bytes:104857600,processes:4}])")
     assert '100.0' in p.inner_text('#ram')
+    js("state.tabs.filter(t=>t.url).forEach(t=>receive(['tabAudio',t.id,false]))")
     p.click('text=Приостановить фоновые')
-    target=js("sent.filter(v=>v[0]==='sleep').at(-1)[1]")
-    js("id=>receive(['sleeping',id,true])",target)
+    js("const req=sent.filter(v=>v[0]==='sleep').at(-1); receive(['sleeping',req[1],true,req[3]])")
     assert p.locator('.tab.sleep').count()==1
     p.click('.tab.sleep')
     assert p.locator('.tab.sleep').count()==0
@@ -289,8 +289,13 @@ with sync_playwright() as pw:
     assert js("sent.at(-1)[0]") == 'reload'
     assert p.get_by_text('Ручные CSS-правила',exact=False).count() == 1
     assert p.get_by_text('внутри видео может оставаться',exact=False).count() == 1
-    js("receive(['blocked',0,3])")
-    assert p.locator('#blockedCount').text_content() == 'Сетевых запросов заблокировано за сеанс · 3'
+    js("receive(['blockingStats',state.active, {network:3, automatic:2}, blockedStatsSerial])")
+    assert p.locator('#blockedCount').text_content() == 'Запросов остановлено в этой вкладке · 3'
+    assert p.locator('#automaticCount').text_content() == 'Элементов под автоскрытием на странице · 2'
+    js("receive(['blockingStats',state.active+1, {network:99, automatic:99}, blockedStatsSerial])")
+    js("receive(['blockingStats',state.active, {network:99, automatic:99}, blockedStatsSerial-1])")
+    assert p.locator('#blockedCount').text_content().endswith(' · 3')
+    assert p.locator('#automaticCount').text_content().endswith(' · 2')
     js("state.exceptions=['https://example.org'];go('https://news.example.org/');openPanel('privacy',$('shield'))")
     assert status.text_content() == 'Сетевая блокировка включена для этой страницы'
     # Autoscroll begins on middle-button press; suppress only that default.

@@ -6,7 +6,7 @@ mod jobs;
 mod startup;
 use vertune::profile;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
@@ -137,6 +137,7 @@ fn page(
         startup::log("content shortcut registration failed");
     }
     view.load_url(url).map_err(|e| e.to_string())?;
+    engine::watch_audio(&view, id, proxy.clone());
     Ok(view)
 }
 
@@ -159,19 +160,22 @@ fn clear_cosmetic_preview(
 fn cosmetic_for(
     page: &WebView,
     settings: &Value,
-    rules: &vertune::cosmetic::Rules,
+    rules: Option<&vertune::cosmetic::Rules>,
     generation: u64,
-    clear: bool,
 ) {
-    let Some(host) = engine::cosmetic_host(page) else { return };
+    let Some(url) = page.url().ok().and_then(|u| url::Url::parse(&u).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https")) else { return };
+    let Some(host) = url.host_str().and_then(vertune::cosmetic::normalize_host) else { return };
+    let origin = url.origin().ascii_serialization();
     let allowed = settings["block"] != false
-        && !page.url().ok().and_then(|u| url::Url::parse(&u).ok())
-            .is_some_and(|u| settings["exceptions"].as_array().is_some_and(|items|
-                items.iter().any(|e| e == &u.origin().ascii_serialization())));
-    let selectors = if allowed { rules.selectors(&host) } else { Vec::new() };
-    if clear || !selectors.is_empty() {
-        engine::apply_cosmetic(page, &host, &selectors, generation);
-    }
+        && !settings["exceptions"].as_array().is_some_and(|items|
+            items.iter().any(|e| e.as_str() == Some(origin.as_str())));
+    let selectors = if allowed {
+        rules.map_or_else(Vec::new, |rules| rules.selectors(&host))
+    } else {
+        Vec::new()
+    };
+    engine::apply_cosmetic(page, &host, &origin, &selectors, allowed, generation);
 }
 
 fn emit(ui: &WebView, v: &Value) {
@@ -301,6 +305,13 @@ fn run() -> wry::Result<()> {
     let client = network::client();
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(3));
     let mut pages: HashMap<u64, WebView> = HashMap::new();
+    let mut sleep_exceptions = HashSet::<String>::new();
+    let mut sleep_loading = HashSet::<u64>::new();
+    // Pending requests remain tracked (marked canceled) until their callback
+    // returns. Never overlap two suspend operations on the same controller.
+    let mut sleep_pending = HashMap::<u64, (u64, bool)>::new();
+    let mut audio_known = HashSet::<u64>::new();
+    let mut suspended = HashSet::<u64>::new();
     let mut cosmetic = if safe || private { None } else {
         match vertune::cosmetic::Rules::open(root.join("cosmetic.json")) {
             Ok(rules) => Some(rules),
@@ -487,8 +498,12 @@ fn run() -> wry::Result<()> {
                         if network::web(arg) {
                             if let Some(view) = pages.get(&id) {
                                 engine::resume(view);
-                                if cmd == "go" && view.load_url(arg).is_err() {
-                                    emit(&ui, &json!(["failure", id, "Не удалось открыть адрес."]));
+                                if cmd == "go" {
+                                    if view.load_url(arg).is_ok() {
+                                        sleep_loading.insert(id);
+                                    } else {
+                                        emit(&ui, &json!(["failure", id, "Не удалось открыть адрес."]));
+                                    }
                                 }
                             } else {
                                 match page(
@@ -496,6 +511,7 @@ fn run() -> wry::Result<()> {
                                 ) {
                                     Ok(p) => {
                                         pages.insert(id, p);
+                                        sleep_loading.insert(id);
                                     }
                                     Err(e) => {
                                         startup::log(&format!("page init error: {e}"));
@@ -517,6 +533,11 @@ fn run() -> wry::Result<()> {
                             left = 0;
                         }
                         pages.remove(&id);
+                        engine.forget_view(id);
+                        sleep_loading.remove(&id);
+                        sleep_pending.remove(&id);
+                        audio_known.remove(&id);
+                        suspended.remove(&id);
                         if active == id {
                             active = 0;
                         }
@@ -573,12 +594,10 @@ fn run() -> wry::Result<()> {
                     }
                     "policy" => {
                         let old = engine.policy.replace(v[2].clone());
-                        if old["block"] != v[2]["block"] || old["exceptions"] != v[2]["exceptions"] {
-                            if let Some(rules) = &cosmetic {
-                                selector_update += 1;
-                                for page in pages.values() {
-                                    cosmetic_for(page, &v[2], rules, selector_update, true);
-                                }
+                        if !safe && (old["block"] != v[2]["block"] || old["exceptions"] != v[2]["exceptions"]) {
+                            selector_update += 1;
+                            for page in pages.values() {
+                                cosmetic_for(page, &v[2], cosmetic.as_ref(), selector_update);
                             }
                         }
                         return;
@@ -681,7 +700,7 @@ fn run() -> wry::Result<()> {
                             }
                             selector_update += 1;
                             for p in pages.values().filter(|p| engine::cosmetic_host(p).as_deref() == Some(&host)) {
-                                cosmetic_for(p, &engine.policy.borrow(), rules, selector_update, true);
+                                cosmetic_for(p, &engine.policy.borrow(), Some(rules), selector_update);
                             }
                         }
                         emit(&ui,&json!(["cosmeticRules",id,{"host":host,"selectors":rules.selectors(&host)},generation]));
@@ -717,7 +736,20 @@ fn run() -> wry::Result<()> {
                         return;
                     }
                     "blocked" => {
-                        emit(&ui, &json!(["blocked", 0, engine.count.get()]));
+                        let Some(request) = v[3].as_u64() else { return };
+                        if id != active { return; }
+                        let network = engine.blocked(id);
+                        if let Some(view) = pages.get(&id).filter(|_| !safe) {
+                            let tx = proxy.clone();
+                            engine::cosmetic_count(view, Box::new(move |count| {
+                                let _ = tx.send_event(json!(["blockingStats", id, {
+                                    "network":network,
+                                    "automatic":count.and_then(|value| value.as_u64()),
+                                }, request]));
+                            }));
+                        } else {
+                            emit(&ui, &json!(["blockingStats", id, {"network":network}, request]));
+                        }
                         return;
                     }
                     "incognito" => {
@@ -731,21 +763,100 @@ fn run() -> wry::Result<()> {
                         }
                         return;
                     }
-                    "sleep" => {
-                        if id != active {
-                            if let Some(p) = pages.get(&id) {
-                                if engine::suspend(p, id, proxy.clone()).is_err() {
-                                    emit(&ui, &json!(["sleeping", id, false]));
-                                }
+                    "sleepPolicy" if !private && !safe => {
+                        sleep_exceptions = v[2].as_array().into_iter().flatten().take(128)
+                            .filter_map(Value::as_str)
+                            .filter(|host| !host.is_empty() && host.len() <= 253 && host.is_ascii())
+                            .map(str::to_owned)
+                            .collect();
+                        for (&tab, page) in &pages {
+                            if !engine::sleep_host(page).is_some_and(|host| sleep_exceptions.contains(&host)) {
+                                continue;
+                            }
+                            if let Some((_, canceled)) = sleep_pending.get_mut(&tab) {
+                                *canceled = true;
+                            }
+                            if suspended.remove(&tab) {
+                                engine::resume(page);
+                                emit(&ui, &json!(["woke", tab, null]));
                             }
                         }
                         return;
                     }
-                    "sleeping" => {
-                        if id != active {
-                            emit(&ui, &v)
-                        } else if let Some(p) = pages.get(&id) {
-                            engine::resume(p);
+                    "audioNative" => {
+                        if let Some(page) = pages.get(&id) {
+                            if v[2].is_boolean() {
+                                audio_known.insert(id);
+                            } else {
+                                audio_known.remove(&id);
+                            }
+                            if v[2] != false {
+                                if let Some((_, canceled)) = sleep_pending.get_mut(&id) {
+                                    *canceled = true;
+                                }
+                                if suspended.remove(&id) {
+                                    engine::resume(page);
+                                    emit(&ui, &json!(["woke", id, null]));
+                                }
+                            }
+                            emit(&ui, &json!(["tabAudio", id, v[2]]));
+                        }
+                        return;
+                    }
+                    "sleep" => {
+                        let Some(request) = v[3].as_u64() else { return };
+                        let problem = |why: &str| emit(&ui, &json!(["sleeping", id, why, request]));
+                        let Some(page) = pages.get(&id) else {
+                            problem("stale");
+                            return;
+                        };
+                        if id == active || id == left || suspended.contains(&id)
+                            || sleep_loading.contains(&id) || sleep_pending.contains_key(&id)
+                        {
+                            problem("stale");
+                            return;
+                        }
+                        let Some(host) = engine::sleep_host(page) else {
+                            problem("stale");
+                            return;
+                        };
+                        if sleep_exceptions.contains(&host) {
+                            problem("site");
+                            return;
+                        }
+                        // Re-read native state even if the UI hasn't received the latest
+                        // event. Unknown (e.g. unavailable interface) means leave awake.
+                        let audio = engine::playing_audio(page);
+                        if !audio_known.contains(&id) || audio != Some(false) {
+                            if audio != Some(false) {
+                                emit(&ui, &json!(["tabAudio", id, audio]));
+                            }
+                            problem(if audio == Some(true) { "audio" } else { "runtime" });
+                            return;
+                        }
+                        sleep_pending.insert(id, (request, false));
+                        if engine::suspend(page, id, request, proxy.clone()).is_err() {
+                            sleep_pending.remove(&id);
+                            problem("runtime");
+                        }
+                        return;
+                    }
+                    "sleepCompleteNative" => {
+                        let Some(&(request, canceled)) = sleep_pending.get(&id) else { return };
+                        if v[3].as_u64() != Some(request) {
+                            return;
+                        }
+                        sleep_pending.remove(&id);
+                        if let Some(page) = pages.get(&id) {
+                            if canceled || id == active || id == left {
+                                engine::resume(page);
+                                emit(&ui, &json!(["sleeping", id, "stale", request]));
+                            } else if v[2] == true {
+                                suspended.insert(id);
+                                emit(&ui, &json!(["sleeping", id, true, request]));
+                            } else {
+                                emit(&ui, &json!(["sleeping", id, "runtime", request]));
+                            }
                         }
                         return;
                     }
@@ -902,13 +1013,14 @@ fn run() -> wry::Result<()> {
                         return;
                     }
                     "done" => {
+                        sleep_loading.remove(&id);
                         if id == active || id == left {
                             drawer_watch.rearm(id, &pages, &proxy);
                         }
                         if let Some(p) = pages.get(&id) {
-                            if let Some(rules) = &cosmetic {
+                            if !safe {
                                 selector_update += 1;
-                                cosmetic_for(p,&engine.policy.borrow(),rules,selector_update,false);
+                                cosmetic_for(p, &engine.policy.borrow(), cosmetic.as_ref(), selector_update);
                             }
                             let tx = proxy.clone();
                             let _ = p.evaluate_script_with_callback(
@@ -926,6 +1038,12 @@ fn run() -> wry::Result<()> {
                         return;
                     }
                     "start" => {
+                        if pages.contains_key(&id) {
+                            sleep_loading.insert(id);
+                            if let Some((_, canceled)) = sleep_pending.get_mut(&id) {
+                                *canceled = true;
+                            }
+                        }
                         drawer_watch.stop(id, &pages);
                         clear_cosmetic_preview(&mut preview, &mut preview_generation, &pages, Some(id));
                         if picking.as_ref().is_some_and(|(tab,_,_)| *tab == id) {
@@ -937,7 +1055,7 @@ fn run() -> wry::Result<()> {
                         emit(&ui,&v);
                         return;
                     }
-                    "tint" | "title" | "popup" | "failure" | "download" | "downloadStarted" | "icon"
+                    "blockingStats" | "tint" | "title" | "popup" | "failure" | "download" | "downloadStarted" | "icon"
                     | "extensions" | "extChange" => {
                         emit(&ui, &v);
                         return;
@@ -948,6 +1066,12 @@ fn run() -> wry::Result<()> {
             _ => return,
         }
         if old != active || old_left != left {
+            for tab in [active, left] {
+                if let Some((_, canceled)) = sleep_pending.get_mut(&tab) {
+                    *canceled = true;
+                }
+                suspended.remove(&tab);
+            }
             if old != active && old != left {
                 drawer_watch.stop(old, &pages);
             }

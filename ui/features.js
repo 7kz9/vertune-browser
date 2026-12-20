@@ -8,7 +8,11 @@ let mode = {},
 const siteLabels = new Map();
 const sleeping = new Set(),
   live = new Set(),
-  lastUsed = new Map();
+  lastUsed = new Map(),
+  tabAudio = new Map(),
+  sleepPending = new Map();
+let sleepSerial = 0;
+const maxSleepExceptions = 128;
 const palette = ['#ab9bff', '#80d7c6', '#ed99bc', '#ffb67e', '#90bcff'];
 function color(group) {
   return palette[Array.from(group).reduce((a, c) => a + c.codePointAt(0), 0) % palette.length];
@@ -18,9 +22,12 @@ function cycle(step) {
   select(a[(a.indexOf(current()) + step + a.length) % a.length]);
 }
 function initFeatures() {
-  splitId=0;colors.clear();showLeftSidebar();axis();live.clear();
+  splitId=0;colors.clear();showLeftSidebar();setFocusMode(false);live.clear();
   sleeping.clear();
+  sleepPending.clear();
+  tabAudio.clear();
   lastUsed.clear();
+  sendSleepPolicy();
   document.body.classList.toggle('private', !!mode.private);
   if (mode.private) {
     $('private').classList.add('on');
@@ -112,7 +119,8 @@ function drawTabs() {
     last = g;
     if (collapsed && t !== current()) continue;
     const oldTab = previousTabs.get(String(t.id));
-    const signature = JSON.stringify([t.pinned,t.url, t.title, g, loading.has(t.id), sleeping.has(t.id)]);
+    const audible = tabAudio.get(t.id) === true;
+    const signature = JSON.stringify([t.pinned,t.url, t.title, g, loading.has(t.id), sleeping.has(t.id), audible]);
     if (oldTab && oldTab.signature === signature) {
       oldTab.classList.toggle('selected', t === current());
       oldTab.setAttribute('aria-selected', t === current());
@@ -139,7 +147,11 @@ function drawTabs() {
       sleep ? 'moon' : loading.has(t.id) ? 'rotate-cw' : t.url ? 'globe' : '',
     );
     if (!t.url) mark.className = 'logo';
-    else if (!sleep && !loading.has(t.id)) {
+    else if (audible) {
+      mark.className = 'letter';
+      mark.textContent = '♪';
+      mark.title = 'Воспроизводится звук';
+    } else if (!sleep && !loading.has(t.id)) {
       const host = new URL(t.url).hostname;
       const known = siteLabels.get(host);
       if (known) {
@@ -155,7 +167,7 @@ function drawTabs() {
     }
     const span = el('span', title(t));
     span.className = 'label';
-    tab.title = title(t) + '\n' + t.url;
+    tab.title = title(t) + '\n' + t.url + (audible ? '\nВоспроизводится звук' : '');
     tab.append(
       mark,
       span,
@@ -222,11 +234,64 @@ function drawTabs() {
     strip.querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
-function canSleep(t) {
-  return t.id!==splitId && t !== current() && t.url && live.has(t.id) && !loading.has(t.id) && !sleeping.has(t.id);
+function sleepHost(address) {
+  try {
+    const url = new URL(address);
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
+    return url.hostname.toLowerCase().replace(/\.+$/, '') || null;
+  } catch { return null; }
 }
-function sleepTab(t) {
-  if (canSleep(t)) send('sleep', null, t.id);
+function cleanSleepExceptions(values) {
+  if (!Array.isArray(values)) return [];
+  return [...new Set(values.filter(s =>
+    typeof s === 'string' && s.length <= 253 && s === sleepHost('https://' + s + '/')
+  ))].slice(0, maxSleepExceptions);
+}
+function sleepExceptionAllowed() {
+  return !mode.private && !mode.safe;
+}
+function sendSleepPolicy() {
+  if (sleepExceptionAllowed()) send('sleepPolicy', state.sleepExceptions, 0);
+}
+function setSleepException(host, enabled) {
+  if (!sleepExceptionAllowed() || !host) return;
+  if (enabled && state.sleepExceptions.length >= maxSleepExceptions) {
+    notify('Список исключений заполнен. Удалите сайт в панели «Память».');
+    return;
+  }
+  state.sleepExceptions = enabled
+    ? [...new Set([...state.sleepExceptions, host])]
+    : state.sleepExceptions.filter(site => site !== host);
+  sendSleepPolicy();
+  save();
+}
+function sleepBlock(t) {
+  if (tabAudio.get(t.id) === true) return 'Воспроизводится звук';
+  if (sleepExceptionAllowed() && state.sleepExceptions.includes(sleepHost(t.url))) {
+    return 'Сон отключён для сайта';
+  }
+  if (tabAudio.get(t.id) !== false) return 'Звуковая активность неизвестна';
+  return '';
+}
+function canSleep(t) {
+  return t.id !== splitId && t !== current() && !!sleepHost(t.url) && live.has(t.id)
+    && !loading.has(t.id) && !failedTabs.has(t.id) && !sleeping.has(t.id)
+    && !sleepPending.has(t.id) && !sleepBlock(t);
+}
+function sleepTab(t, manual = false) {
+  if (!canSleep(t)) return;
+  const serial = ++sleepSerial;
+  sleepPending.set(t.id, { serial, manual });
+  send('sleep', null, t.id, serial);
+}
+function autoSleep() {
+  const wait = Number(state.delay);
+  if (!ready || !Number.isFinite(wait) || wait <= 0) return;
+  const minutes = state.eco ? Math.min(2, wait) : wait;
+  const now = Date.now();
+  for (const t of state.tabs) {
+    if (now - lastUsed.get(t.id) >= minutes * 60000) sleepTab(t);
+  }
 }
 function tabMenu(t) {
   note(title(t));
@@ -234,6 +299,7 @@ function tabMenu(t) {
     action('group','Открыть слева рядом',()=>{
       const right=current();hide();
       if(!live.has(t.id)){send('show',t.url,t.id);send('show',right.url,right.id);live.add(t.id)}
+      if (splitId && splitId !== t.id) lastUsed.set(splitId, Date.now());
       splitId=t.id;sleeping.delete(t.id);send('split',null,t.id);drawTabs()
     })
   }
@@ -244,9 +310,17 @@ function tabMenu(t) {
   action('plus', 'Дублировать вкладку', () => add(t.url));
   if (canSleep(t))
     action('moon', 'Приостановить', () => {
-      sleepTab(t);
+      sleepTab(t, true);
       hide();
     });
+  const host = sleepHost(t.url);
+  if (host && sleepExceptionAllowed()) {
+    const excluded = state.sleepExceptions.includes(host);
+    action('shield-check', excluded ? 'Разрешить сон для этого сайта' : 'Никогда не усыплять этот сайт', () => {
+      setSleepException(host, !excluded);
+      hide();
+    });
+  }
   const name = field('Название группы');
   name.maxLength = 24;
   const create = () => {
@@ -266,6 +340,13 @@ function tabMenu(t) {
   });
 }
 let cosmeticSerial = 0, cosmeticPending = null, cosmeticPanel = null, cosmeticPreview = null;
+let blockedStatsSerial = 0;
+const networkStat = 'Запросов остановлено в этой вкладке';
+const automaticStat = 'Элементов под автоскрытием на странице';
+function requestBlockingStats() {
+  if (panel === 'privacy' && shieldState().origin)
+    send('blocked', null, state.active, ++blockedStatsSerial);
+}
 const cosmeticHost = () => {
   if (mode.private || mode.safe || failedTabs.has(state.active)) return null;
   try {
@@ -293,6 +374,7 @@ function clearCosmeticPreview() {
   cosmeticSend('cosmeticPreviewClear', change.id, null, change.serial);
 }
 function cosmeticInvalidate() {
+  ++blockedStatsSerial;
   clearCosmeticPreview();
   const previous = cosmeticPending;
   cosmeticPending = cosmeticPanel = null;
@@ -440,8 +522,6 @@ function privacy() {
   const blockStatus = note('');
   blockStatus.id = 'blockStatus';
   blockStatus.setAttribute('role','status');
-  note('Сетевых запросов заблокировано за сеанс').id = 'blockedCount';
-  send('blocked');
   note('Встроенные сетевые правила блокируют известные рекламные запросы. Реклама с домена самой страницы и внутри видео может оставаться.');
   const { origin } = shieldState();
   if (!origin) {
@@ -450,6 +530,9 @@ function privacy() {
     return;
   }
   note(origin);
+  note(networkStat).id = 'blockedCount';
+  if (!mode.safe) note(automaticStat).id = 'automaticCount';
+  requestBlockingStats();
   const allowSite = (on) => {
     state.exceptions = state.exceptions.filter(x => x !== origin);
     if (on) state.exceptions.push(origin);
@@ -465,6 +548,7 @@ function privacy() {
   }).id = 'restoreBlock';
   updateShieldState();
   append(el('h3', 'Скрытие элементов'));
+  if (!mode.safe) note('Автоскрытие убирает известные рекламные блоки, в том числе появившиеся после загрузки страницы.');
   note('Ручные CSS-правила скрывают выбранные части страницы. Они не останавливают сетевые запросы.');
   if (!cosmeticHost()) {
     note('Скрытие элементов доступно на поддерживаемых сайтах в обычном режиме.');
@@ -507,7 +591,12 @@ function memory() {
     { 0: 'Никогда', 5: '5 минут', 15: '15 минут', 30: '30 минут', 60: '1 час' },
     'delay',
   );
-  action('moon', 'Приостановить фоновые', () => state.tabs.forEach(sleepTab));
+  note('Вкладки со звуком не засыпают. Для тихого звонка или фоновой задачи добавьте сайт в исключения через меню вкладки.');
+  action('moon', 'Приостановить фоновые', () => {
+    const eligible = state.tabs.filter(canSleep);
+    if (!eligible.length) notify('Нет фоновых вкладок, которые можно безопасно приостановить.');
+    else eligible.forEach(t => sleepTab(t));
+  });
   for (const t of state.tabs) {
     const status = sleeping.has(t.id)
       ? 'Сон'
@@ -517,16 +606,44 @@ function memory() {
           ? 'Не загружена'
           : t === current()
             ? 'Активна'
-            : 'В фоне';
+            : splitId === t.id
+              ? 'Разделённый экран'
+              : sleepBlock(t) || 'В фоне';
     const r = row(status + ' · ' + title(t), () => select(t));
-    if (canSleep(t)) r.append(btn('moon', 'Приостановить', () => sleepTab(t)));
+    if (canSleep(t)) r.append(btn('moon', 'Приостановить', () => sleepTab(t, true)));
+  }
+  if (sleepExceptionAllowed() && state.sleepExceptions.length) {
+    note('Сайты, которые не засыпают');
+    for (const host of state.sleepExceptions) {
+      action('x', 'Разрешить сон: ' + host, () => {
+        setSleepException(host, false);
+        render();
+      });
+    }
   }
 }
 function bytes(n) {
   return n > 1048575 ? (n / 1048576).toFixed(1) + ' МБ' : Math.ceil(n / 1024) + ' КБ';
 }
 function downloadsPanel() {
+  const base = append(el('div'));
+  base.id = 'recentDownloads';
+  const recent = el('h3', 'За этот сеанс');
+  const folder = btn('folder-open', 'Папка загрузок', () => send('openFolder'));
+  folder.setAttribute('aria-label', 'Папка загрузок');
+  const recentHead = el('div');
+  recentHead.className = 'downloadsSection';
+  recentHead.append(recent, folder);
+  base.append(recentHead);
+  const jobs = el('div');
+  jobs.id = 'jobs';
+  jobs.append(el('p', 'Запрашиваем список…'));
+  base.append(jobs);
+  const source = append(el('div'));
+  source.id = 'downloadSource';
+  source.append(el('h3', 'Добавить по ссылке'));
   const input = field('Прямая ссылка на файл');
+  source.append(input);
   input.id = 'downloadLink';
   const start = () => {
     const url = direct(input.value);
@@ -538,19 +655,21 @@ function downloadsPanel() {
   input.onkeydown = (e) => {
     if (e.key === 'Enter') start();
   };
-  action('download', 'Скачать · до 4 потоков', start).classList.add('primary');
+  const fetch = action('download', 'Скачать · до 4 потоков', start);
+  fetch.classList.add('primary');
+  source.append(fetch);
   if(!mode.private&&!mode.safe){
-    action('history','Скачать с докачкой',()=>{
+    source.append(action('history','Скачать с докачкой',()=>{
       const url=direct(input.value);if(!url)return notify('Введите ссылку');
       const task={url,key:Math.max(Date.now(),...state.pending.map(x=>x.key+1))};state.pending.push(task);input.value='';resumeJob(task);drawResumableDownloads();
-    });
-    note('Для докачки полный адрес сохраняется в профиле. После перезапуска нажмите «Продолжить».');
-    append(el('div')).id = 'resumableDownloads';
+    }));
+    source.append(note('Для докачки полный адрес сохраняется в профиле. После перезапуска нажмите «Продолжить».'));
+    const resumable = el('div');
+    resumable.id = 'resumableDownloads';
+    source.append(resumable);
     drawResumableDownloads();
   }
-  note('По прямой ссылке, без cookies. Если сервер не поддерживает части, используем один поток.');
-  action('folder-open', 'Папка загрузок', () => send('openFolder'));
-  append(el('div')).id = 'jobs';
+  source.append(note('По прямой ссылке, без cookies. Если сервер не поддерживает части, используем один поток.'));
   send('downloadList');
 }
 function drawResumableDownloads() {
@@ -622,7 +741,9 @@ function drawJobs(rows) {
       progress.value = d.bytes;
     } else if (d.status === 'complete') progress.value = 1;
     const title = el('strong', d.path?.split(/[\\/]/).pop() || 'Файл');
-    title.title = d.path;
+    title.title = title.textContent;
+    b.dataset.status = d.status;
+    progress.setAttribute('aria-label', 'Загрузка · ' + title.textContent);
     b.append(
       title,
       progress,
@@ -819,7 +940,9 @@ function handleEvent(key, id, v, extra) {
       receiveCosmetic(key, id, v, extra);
       break;
     case 'shortcut':
-      if(v===65&&extra)openToolbarPanel('tabs');else if (v === 9) cycle(extra ? -1 : 1);
+      if (v === 65 && extra) openToolbarPanel('tabs');
+      else if (v === 70 && extra) toggleFocusMode();
+      else if (v === 9) cycle(extra ? -1 : 1);
       else if (v === 84 && extra) reopen();
       else if (v === 78 && extra) send('incognito');
       else shortcut('Key' + String.fromCharCode(v));
@@ -827,15 +950,46 @@ function handleEvent(key, id, v, extra) {
     case 'memory':
       if ($('ram')) $('ram').textContent = bytes(v.bytes) + ' · ' + v.processes + ' проц.';
       break;
-    case 'blocked':
-      if ($('blockedCount')) $('blockedCount').textContent = 'Сетевых запросов заблокировано за сеанс · ' + v;
+    case 'blockingStats':
+      if (panel !== 'privacy' || id !== state.active || extra !== blockedStatsSerial) break;
+      if ($('blockedCount') && Number.isSafeInteger(v?.network))
+        $('blockedCount').textContent = networkStat + ' · ' + v.network;
+      if ($('automaticCount'))
+        $('automaticCount').textContent = automaticStat + ' · ' +
+          (Number.isSafeInteger(v?.automatic) ? v.automatic : 'нет данных');
       break;
-    case 'sleeping':
-      if (v && id !== state.active) sleeping.add(id);
-      else if (!v) notify('WebView2 пока не может приостановить вкладку');
+    case 'tabAudio': {
+      if (!state.tabs.some(t => t.id === id)) break;
+      const previous = tabAudio.get(id);
+      const next = typeof v === 'boolean' ? v : null;
+      if (previous === next) break;
+      tabAudio.set(id, next);
+      // A quiet gap between tracks should not immediately suspend a tab.
+      if (previous === true && next === false) lastUsed.set(id, Date.now());
       drawTabs();
       if (panel === 'memory') render();
       break;
+    }
+    case 'woke':
+      if (sleeping.delete(id)) {
+        drawTabs();
+        if (panel === 'memory') render();
+      }
+      break;
+    case 'sleeping': {
+      const request = sleepPending.get(id);
+      if (!request || request.serial !== extra) break;
+      sleepPending.delete(id);
+      if (v === true && id !== state.active && id !== splitId) sleeping.add(id);
+      else if (request.manual && typeof v === 'string' && v !== 'stale') {
+        notify(v === 'audio' ? 'В этой вкладке воспроизводится звук.'
+          : v === 'site' ? 'Для этого сайта сон отключён.'
+          : 'WebView2 не смог безопасно приостановить вкладку.');
+      }
+      drawTabs();
+      if (panel === 'memory') render();
+      break;
+    }
     case 'downloadStarted':
       // Built-in WebView chrome is suppressed; reflect start in our own toolbar.
       send('downloadList');
@@ -882,15 +1036,13 @@ let panelTimer;
 function setPanelPolling() {
   setDownloadBadgePolling();
   clearInterval(panelTimer);
-  const query = { downloads: 'downloadList', memory: 'memory', privacy: 'blocked' }[panel];
-  if (query && !document.hidden) panelTimer = setInterval(() => send(query), 1200);
+  const query = { downloads: 'downloadList', memory: 'memory' }[panel];
+  if (document.hidden) return;
+  if (panel === 'privacy') panelTimer = setInterval(requestBlockingStats, 1200);
+  else if (query) panelTimer = setInterval(() => send(query), 1200);
 }
 document.addEventListener('visibilitychange', setPanelPolling);
-setInterval(() => {
-  if (!ready || (!state.eco&&!Number(state.delay))) return;
-  for (const t of state.tabs)
-    if (Date.now() - lastUsed.get(t.id) >= (state.eco?2:Number(state.delay)) * 60000) sleepTab(t);
-}, 30000);
+setInterval(autoSleep, 30000);
 function autoSync() {
   if (
     !ready ||
@@ -939,9 +1091,32 @@ function showLeftSidebar() {
 }
 $('showLeftSidebar').onclick = () => setLeftSidebar(true);
 $('hideLeftSidebar').onclick = () => setLeftSidebar(false);
-function axis(){
- document.body.classList.toggle('vertical',!!state.vertical);
- $('strip').setAttribute('aria-orientation', state.vertical ? 'vertical' : 'horizontal');
- send('vertical',!!state.vertical);
+function setFocusMode(on) {
+  const wasFocused = focusTabs;
+  const focused = document.activeElement;
+  focusTabs = on;
+  document.body.classList.toggle('focus-mode', on);
+  $('strip').hidden = on;
+  for (const id of ['tabControlLabel', 'focusCaption', 'leaveFocus']) $(id).hidden = !on;
+  $('focusModeSwitch')?.setAttribute('aria-checked', String(on));
+  // Restore the previous orientation when leaving Focus, including the native page inset.
+  axis();
+  if (wasFocused && !on)
+    $('strip').querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if ((on && $('strip').contains(focused)) || (!on && focused === $('leaveFocus'))) {
+    $('tabs').focus({ preventScroll: true });
+  }
+}
+function toggleFocusMode() {
+  hide();
+  setFocusMode(!focusTabs);
+  $('tabs').focus({ preventScroll: true });
+}
+$('leaveFocus').onclick = toggleFocusMode;
+function axis() {
+  const vertical = !!state.vertical && !focusTabs;
+  document.body.classList.toggle('vertical', vertical);
+  $('strip').setAttribute('aria-orientation', vertical ? 'vertical' : 'horizontal');
+  send('vertical', vertical);
 }
 send('ready');

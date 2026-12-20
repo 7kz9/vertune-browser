@@ -17,20 +17,52 @@ use wry::{WebView, WebViewExtWindows};
 #[derive(Default, Clone)]
 pub struct Engine {
     pub policy: Rc<RefCell<Value>>,
-    pub count: Rc<Cell<usize>>,
+    blocked_by_view: Rc<RefCell<HashMap<u64, Rc<Cell<usize>>>>>,
     pub downloads: Rc<RefCell<Vec<ICoreWebView2DownloadOperation>>>,
     pub extensions: Rc<RefCell<HashMap<String, ICoreWebView2BrowserExtension>>>,
 }
 fn core(p: &WebView) -> Result<ICoreWebView2> {
     unsafe { p.controller().CoreWebView2() }
 }
-pub fn suspend(p: &WebView, id: u64, tx: Proxy) -> Result<()> {
+fn audio_state(c: ICoreWebView2) -> Option<bool> {
+    unsafe {
+        let c = c.cast::<ICoreWebView2_8>().ok()?;
+        let mut playing = BOOL::default();
+        c.IsDocumentPlayingAudio(&mut playing).ok()?;
+        Some(playing.as_bool())
+    }
+}
+pub fn playing_audio(p: &WebView) -> Option<bool> {
+    core(p).ok().and_then(audio_state)
+}
+pub fn watch_audio(p: &WebView, id: u64, tx: Proxy) {
+    // The WebView owns the callback. Do not retain a COM WebView reference in it.
+    let events = tx.clone();
+    let result = core(p).and_then(|c| c.cast::<ICoreWebView2_8>()).and_then(|c| unsafe {
+        c.add_IsDocumentPlayingAudioChanged(
+            &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+                let _ = events.send_event(json!(["audioNative", id, sender.and_then(audio_state)]));
+                Ok(())
+            })),
+            &mut Default::default(),
+        )
+    });
+    let _ = tx.send_event(json!(["audioNative", id, result.ok().and_then(|_| playing_audio(p))]));
+}
+pub fn sleep_host(p: &WebView) -> Option<String> {
+    let url = url::Url::parse(&p.url().ok()?).ok()?;
+    matches!(url.scheme(), "http" | "https")
+        .then(|| url.host_str().map(|s| s.trim_end_matches('.').to_ascii_lowercase()))
+        .flatten()
+        .filter(|s| !s.is_empty())
+}
+pub fn suspend(p: &WebView, id: u64, request: u64, tx: Proxy) -> Result<()> {
     unsafe {
         core(p)?
             .cast::<ICoreWebView2_3>()?
             .TrySuspend(&TrySuspendCompletedHandler::create(Box::new(
                 move |result, ok| {
-                    let _ = tx.send_event(json!(["sleeping", id, ok && result.is_ok()]));
+                    let _ = tx.send_event(json!(["sleepCompleteNative", id, ok && result.is_ok(), request]));
                     Ok(())
                 },
             )))
@@ -106,6 +138,13 @@ mod adblock_tests {
 }
 
 impl Engine {
+    pub fn blocked(&self, tab: u64) -> usize {
+        self.blocked_by_view.borrow().get(&tab).map_or(0, |count| count.get())
+    }
+    pub fn forget_view(&self, tab: u64) {
+        self.blocked_by_view.borrow_mut().remove(&tab);
+    }
+
     pub fn attach(&self, p: &WebView, private: bool, tab: u64, tx: Proxy) -> Result<()> {
         unsafe {
             let c = core(p)?;
@@ -121,7 +160,8 @@ impl Engine {
             }
             let mut token = Default::default();
             let policy = self.policy.clone();
-            let count = self.count.clone();
+            let tab_count = Rc::new(Cell::new(0usize));
+            let count = tab_count.clone();
             let env = c.cast::<ICoreWebView2_2>()?.Environment()?;
             install_document_filter(&c)?;
             c.add_WebResourceRequested(
@@ -228,6 +268,7 @@ impl Engine {
                 })),
                 &mut token,
             )?;
+            self.blocked_by_view.borrow_mut().insert(tab, tab_count);
             Ok(())
         }
     }
@@ -421,20 +462,39 @@ pub fn cancel_picker(p: &WebView, generation: u64) {
     }})()"#);
     isolated(p, expression, false, Box::new(|_| {}));
 }
-pub fn apply_cosmetic(p: &WebView, host: &str, selectors: &[String], generation: u64) {
-    let args = json!({"host":host,"selectors":selectors,"generation":generation});
-    let expression = format!(r#"(({{host,selectors,generation}}) => {{
-        if (location.hostname.toLowerCase().replace(/\.$/, '') !== host
+const AUTOMATIC_COSMETIC: &str = include_str!("automatic_cosmetic.txt");
+
+pub fn apply_cosmetic(
+    p: &WebView, host: &str, origin: &str, selectors: &[String], automatic: bool, generation: u64,
+) {
+    let automatic: Vec<_> = if automatic {
+        AUTOMATIC_COSMETIC.lines().filter(|line| !line.is_empty() && !line.starts_with('#')).collect()
+    } else {
+        Vec::new()
+    };
+    let args = json!({"host":host,"origin":origin,"selectors":selectors,"automatic":automatic,"generation":generation});
+    let expression = format!(r#"(({{host,selectors,generation,automatic=[],origin}}) => {{
+        // A delayed callback must not bypass an exception on a different port or scheme.
+        if (location.origin !== origin || location.hostname.toLowerCase().replace(/\.$/, '') !== host
             || (globalThis.__vertuneRules?.generation ?? -1) > generation) return;
         const old = globalThis.__vertuneRules?.sheet;
         const adopted = document.adoptedStyleSheets.filter(sheet => sheet !== old);
         let sheet = null;
-        if (selectors.length) {{
+        const appliedAutomatic = [];
+        if (selectors.length || automatic.length) {{
             sheet = new CSSStyleSheet();
             // Layered !important wins over unlayered author CSS without
             // editing inline styles or moving DOM nodes.
             let target = sheet;
             try {{ sheet.insertRule('@layer {{}}'); target = sheet.cssRules[0]; }} catch {{}}
+            // The browser's CSS engine matches these markers on later inserts
+            // and attribute changes too; avoid a per-page mutation observer.
+            for (const s of automatic) {{
+                try {{
+                    target.insertRule(s + '{{display:none!important}}');
+                    appliedAutomatic.push(s);
+                }} catch {{}}
+            }}
             for (const s of selectors) {{
                 // Rust has already checked a bounded cosmetic-only grammar.
                 // Selector is passed as JSON and this fixed rule cannot load resources.
@@ -443,9 +503,20 @@ pub fn apply_cosmetic(p: &WebView, host: &str, selectors: &[String], generation:
             adopted.push(sheet);
         }}
         document.adoptedStyleSheets = adopted;
-        globalThis.__vertuneRules = {{sheet,generation}};
+        globalThis.__vertuneRules = {{sheet,generation,automatic:appliedAutomatic.join(',')}};
     }})({args})"#);
     isolated(p, expression, false, Box::new(|_| {}));
+}
+
+pub fn cosmetic_count(p: &WebView, done: Box<dyn FnOnce(Option<Value>)>) {
+    // Only the open shield polls. Return a number from the top-level document;
+    // no selector, URL, page content, or browsing event is logged.
+    let expression = r#"(() => {
+        const rules = globalThis.__vertuneRules;
+        if (!rules?.automatic || !document.adoptedStyleSheets.includes(rules.sheet)) return 0;
+        return document.querySelectorAll(rules.automatic).length;
+    })()"#;
+    isolated(p, expression.to_owned(), false, done);
 }
 
 pub fn preview_cosmetic(
