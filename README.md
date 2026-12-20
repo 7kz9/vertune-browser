@@ -2,7 +2,7 @@
 
 **Тёмный браузер для Windows на Rust. Вкладки, фоны и защита без встроенного AI-ассистента.**
 
-[**Скачать установщик · Windows x64**](https://github.com/7kz9/vertune-browser/releases/download/v0.5.4/Vertune-0.5.4-Setup-Windows-x64.zip) · [Портативная версия](https://github.com/7kz9/vertune-browser/releases/download/v0.5.4/Vertune-0.5.4-Windows-x64.zip) · [Релиз 0.5.4](https://github.com/7kz9/vertune-browser/releases/tag/v0.5.4)
+[**Скачать установщик · Windows x64**](https://github.com/7kz9/vertune-browser/releases/download/v0.5.8/Vertune-0.5.8-Setup-Windows-x64.zip) · [Портативная версия](https://github.com/7kz9/vertune-browser/releases/download/v0.5.8/Vertune-0.5.8-Windows-x64.zip) · [Релиз 0.5.8](https://github.com/7kz9/vertune-browser/releases/tag/v0.5.8)
 
 ![Стартовая страница Vertune с поисковой строкой, быстрыми ссылками и фоном «Северное сияние»](vertune-start.webp)
 
@@ -29,6 +29,6 @@
 
 ## Исходники и конфиденциальность
 
-- [Полный архив исходников Vertune 0.5.4](https://github.com/7kz9/vertune-browser/releases/download/v0.5.4/Vertune-0.5.4-Source.zip) содержит приложение, тесты и инструкцию по сборке. Для сборки используйте именно этот архив из **Assets**, а не автоматический архив тега.
-- [Исходники установщика](https://github.com/7kz9/vertune-browser/releases/download/v0.5.4/Vertune-0.5.4-Installer-Source.zip)
+- [Полный архив исходников Vertune 0.5.8](https://github.com/7kz9/vertune-browser/releases/download/v0.5.8/Vertune-0.5.8-Source.zip) содержит приложение, тесты и инструкцию по сборке. Для сборки используйте именно этот архив из **Assets**, а не автоматический архив тега.
+- [Исходники установщика](https://github.com/7kz9/vertune-browser/releases/download/v0.5.8/Vertune-0.5.8-Installer-Source.zip)
 - [Конфиденциальность](PRIVACY.md) · [Безопасность](SECURITY.md) · [Сторонние компоненты](THIRD_PARTY_NOTICES.md)
