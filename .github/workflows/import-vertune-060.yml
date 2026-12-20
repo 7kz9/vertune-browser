@@ -1,0 +1,126 @@
+name: Prepare verified Vertune 0.6.0 update
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.repository == '7kz9/vertune-browser' && github.actor == '7kz9' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Read verified release assets and create a review branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          branch=vertune/prepare-060
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            echo "Review branch already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh api --paginate repos/7kz9/vertune-browser/releases --slurp > "$tmp/releases.json"
+          python3 - "$tmp" <<'PY'
+          from hashlib import sha256
+          import json, os, re, stat, subprocess, sys
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          tmp = Path(sys.argv[1])
+          assets = {
+              "Vertune-0.6.0-Source.zip": "9ebf35be8cef1ac22737c7b8607a5ece8939c8e908121d8dc07d8c6bc61f9e33",
+              "vertune-graphite.webp": "e846329da90c4a63d9838a8f37ffa392a0840420967a30717bd0b185b8db126d",
+              "vertune-focus.webp": "1b4c6901fd49bf0f7ca31308fc7ab7f3c138b304272631c8447fc27113e39da4",
+          }
+          releases = [r for page in json.loads((tmp/"releases.json").read_text()) for r in page
+                      if r["tag_name"] == "v0.6.0" and r["name"] == "Vertune 0.6.0 · Графит и Фокус"]
+          assert len(releases) == 1, "Expected exactly one v0.6.0 release record"
+          assert releases[0]["draft"], "Expected the unpublished release"
+          for name, digest in assets.items():
+              ids = [f["id"] for f in releases[0]["assets"] if f["name"] == name and f["state"] == "uploaded"]
+              assert len(ids) == 1 and type(ids[0]) is int, name
+              with (tmp/name).open("wb") as stream:
+                  subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream",
+                                  f"repos/7kz9/vertune-browser/releases/assets/{ids[0]}"], stdout=stream, check=True)
+              assert sha256((tmp/name).read_bytes()).hexdigest() == digest, name
+          change = set("""BUILD.md Cargo.lock Cargo.toml PRIVACY.md
+          installer/README-SETUP.txt installer/README-SOURCE.md installer/Strings.nsh installer/Vertune.nsi
+          installer/build.py installer/test-setup-model.py release/WINDOWS-CHECK.md release/package_portable.py
+          src/automatic_cosmetic.txt src/engine.rs src/main.rs src/native.rs tests/cosmetic_picker.py
+          tests/cosmetic_preview.py tests/design_focus.py tests/focus_shield_sleep.py tests/tab_sleep.py tests/ui.py
+          ui/app.js ui/design.js ui/features.js ui/index.html ui/style.css windows/vertune.rc windows/vertune.res""".split())
+          extras = {"README.md", "vertune-graphite.webp", "vertune-focus.webp"}
+          subprocess.run(["git","diff","--quiet","3511d9b845808c0b473fc2ff9a4aae93c63dabf8","HEAD","--",
+                          *sorted(change|extras)], check=True)
+          updates = {}
+          with ZipFile(tmp/"Vertune-0.6.0-Source.zip") as z:
+              assert z.comment.strip() == b"cfabcc22635839bb5e5afc53ebd8f6b5726d0d33"
+              assert len([e for e in z.infolist() if not e.is_dir()]) == 94 and z.testzip() is None
+              for entry in z.infolist():
+                  p = PurePosixPath(entry.filename)
+                  assert not p.is_absolute() and p.parts[0] == "Vertune" and ".." not in p.parts
+                  assert chr(92) not in entry.filename
+                  if entry.is_dir():
+                      continue
+                  key = "/".join(p.parts[1:])
+                  if key in change:
+                      assert key not in updates and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
+                      updates[key] = z.read(entry)
+          assert set(updates) == change
+          for name in sorted(extras - {"README.md"}):
+              updates[name] = (tmp/name).read_bytes()
+          updates["README.md"] = """# Vertune
+          
+          **Тёмный браузер для Windows на Rust. Вкладки, фоны и защита без встроенного AI-ассистента.**
+          
+          [**Скачать установщик · Windows x64**](https://github.com/7kz9/vertune-browser/releases/download/v0.6.0/Vertune-0.6.0-Setup-Windows-x64.zip) · [Портативная версия](https://github.com/7kz9/vertune-browser/releases/download/v0.6.0/Vertune-0.6.0-Windows-x64.zip) · [Релиз 0.6.0](https://github.com/7kz9/vertune-browser/releases/tag/v0.6.0)
+          
+          ## Графит
+          
+          ![Стартовая страница Vertune 0.6.0: графитовые панели, лавандовый акцент активной вкладки и фон «Северное сияние»](vertune-graphite.webp)
+          
+          ## Фокус
+          
+          ![Режим «Фокус» в Vertune: обычная полоса вкладок скрыта, открыт отдельный поиск по вкладкам](vertune-focus.webp)
+          
+          *Интерфейс 0.6.0 на чистом тестовом профиле. Скриншоты сняты в Chromium, не в нативном окне Windows.*
+          
+          ## Что внутри
+          
+          | | |
+          | --- | --- |
+          | **Вкладки под контролем** | Закрепление, группы, отдельный поиск, вертикальные вкладки и два сайта рядом. `Ctrl+Shift+F` переключает режим «Фокус». |
+          | **Защита, которую можно настроить** | Блокировка известных рекламных запросов, автоматическое скрытие распознанных баннеров, ручное скрытие с предпросмотром. В щите раздельные счётчики. |
+          | **Умный сон** | Вкладки со звуком не засыпают, когда WebView2 сообщает об активности. Для фоновых задач есть исключение сайта. |
+          | **Докачка после перезапуска** | До четырёх параллельных частей для больших файлов, когда сервер подтверждает диапазоны и версию файла. |
+          | **Свой вид** | Графитовое и классическое оформление, локальные фото и видео. Панели открываются со стороны кнопки. |
+          
+          ## Установка
+          
+          1. Закройте предыдущую версию Vertune. Скачайте и полностью распакуйте ZIP с установщиком.
+          2. Запустите установщик из распакованной папки. Для работы нужен Microsoft Edge WebView2 Runtime.
+          3. Для запуска без установки распакуйте портативный ZIP целиком и запустите `vertune.exe`, оставив `WebView2Loader.dll` рядом.
+          
+          > **Предварительная версия.** Установщик не подписан. Сборка Windows x64 и автоматические проверки прошли; нативная проверка 0.6.0 на Windows ещё предстоит. Не отключайте защиту Windows ради запуска.
+          
+          ## Исходники и конфиденциальность
+          
+          - [Архив исходников 0.6.0](https://github.com/7kz9/vertune-browser/releases/download/v0.6.0/Vertune-0.6.0-Source.zip) содержит приложение, тесты и исходники установщика. [Инструкция по сборке](BUILD.md) · [Проверка на Windows](release/WINDOWS-CHECK.md).
+          - Собственный код Vertune распространяется по [MIT](LICENSE).
+          - [Конфиденциальность](PRIVACY.md) · [Безопасность](SECURITY.md) · [Сторонние компоненты](THIRD_PARTY_NOTICES.md)
+          """.encode("utf-8")
+          for name, contents in updates.items():
+              p = Path(name)
+              assert p.resolve().is_relative_to(Path.cwd()) and not p.is_symlink()
+              p.write_bytes(contents)
+          PY
+          git switch -c "$branch"
+          git add -- BUILD.md Cargo.lock Cargo.toml PRIVACY.md README.md installer release src tests ui windows vertune-graphite.webp vertune-focus.webp
+          git diff --cached --check
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update Vertune to 0.6.0 and refresh screenshots'
+          git push origin "HEAD:refs/heads/$branch"
