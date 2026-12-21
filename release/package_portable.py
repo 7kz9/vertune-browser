@@ -1,5 +1,7 @@
 """Package an already built Windows x64 GNU Vertune. Does not publish or sign anything."""
 import argparse
+import json
+from hashlib import sha256
 import struct
 import tomllib
 from pathlib import Path
@@ -36,11 +38,39 @@ def file_version(data):
     raise ValueError('PE file-version resource absent')
 
 
+def bundled_xray(root, executable):
+    spec = json.loads((root/'release/xray-win64.json').read_text('utf-8'))
+    binary = executable.read_bytes()
+    license_text = executable.with_name('LICENSE').read_bytes()
+    pe_header(binary)
+    if len(binary) != spec['exe_size'] or sha256(binary).hexdigest() != spec['exe_sha256']:
+        raise SystemExit('Xray must be the exact verified upstream Windows x64 executable.')
+    if sha256(license_text).hexdigest() != spec['license_sha256']:
+        raise SystemExit('The license must be the file from the same official Xray release.')
+    notices = root/'release/xray-notices'
+    inventory = notices/'SHA256SUMS.txt'
+    pin = dict(line.split('  ', 1)[::-1] for line in inventory.read_text('ascii').splitlines())
+    files = sorted(p for p in notices.iterdir() if p != inventory)
+    if {p.name for p in files} != set(pin) or len(files) < 45:
+        raise SystemExit('Xray redistribution notices are incomplete.')
+    out = {'Xray/xray.exe': binary, 'Xray/LICENSE': license_text,
+           'Xray/notices/SHA256SUMS.txt': inventory.read_bytes(),
+           'Xray/VLESS-WINDOWS.md': (root/'release/VLESS-WINDOWS.md').read_bytes()}
+    for path in files:
+        assert path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(notices.resolve())
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != pin[path.name]:
+            raise SystemExit('Xray redistribution notice differs from pinned inventory.')
+        out['Xray/notices/'+path.name] = data
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--exe', required=True, type=Path)
     ap.add_argument('--loader', required=True, type=Path, help='x64 WebView2Loader.dll from the locked dependency')
     ap.add_argument('--dest', required=True, type=Path, help='existing parent directory for release archive')
+    ap.add_argument('--xray', type=Path, help='exact official xray.exe (with LICENSE alongside it); portable ZIP only')
     args = ap.parse_args()
     root = Path(__file__).resolve().parents[1]
     version = tomllib.loads((root/'Cargo.toml').read_text('utf-8'))['package']['version']
@@ -48,7 +78,8 @@ def main():
     if file_version(exe) != tuple(map(int,version.split('.'))) + (0,):
         raise SystemExit('Manifest and EXE versions differ; rebuild windows/vertune.res, then the EXE')
     prefix = f'Vertune-{version}/'
-    path = args.dest / f'Vertune-{version}-Windows-x64.zip'
+    flavor = '-Xray' if args.xray else ''
+    path = args.dest / f'Vertune-{version}-Windows-x64{flavor}.zip'
     items = {'vertune.exe': exe, 'WebView2Loader.dll': loader,
              'vertune.ico': (root/'windows/vertune.ico').read_bytes(),
              'SmokeTest.ps1': (root/'release/SmokeTest.ps1').read_bytes()}
@@ -60,6 +91,8 @@ def main():
     for directory in ['ExampleExtension','licenses']:
         for p in (root/directory).rglob('*'):
             if p.is_file(): items[p.relative_to(root).as_posix()] = p.read_bytes()
+    if args.xray:
+        items.update(bundled_xray(root, args.xray))
     with ZipFile(path,'x',ZIP_DEFLATED,compresslevel=9) as z:
         for name, data in sorted(items.items()):
             info = ZipInfo(prefix + name, (2000, 1, 1, 0, 0, 0))

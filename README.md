@@ -4,6 +4,12 @@
 
 [**Скачать установщик · Windows x64**](https://github.com/7kz9/vertune-browser/releases/download/v0.6.0/Vertune-0.6.0-Setup-Windows-x64.zip) · [Портативная версия](https://github.com/7kz9/vertune-browser/releases/download/v0.6.0/Vertune-0.6.0-Windows-x64.zip) · [Релиз 0.6.0](https://github.com/7kz9/vertune-browser/releases/tag/v0.6.0)
 
+## Экспериментальный VPN
+
+**Тестовая функция в 0.6.10, не системный VPN.** Для проверки используйте [предварительный выпуск 0.6.10](https://github.com/7kz9/vertune-browser/releases/tag/v0.6.10) и портативный архив Windows x64 с Xray. Откройте «VPN браузера · VLESS», вставьте ссылку на подписку, выберите локацию и нажмите «Подключить». Маршрут применяется только к веб-запросам Vertune и не меняет настройки Windows. Поддерживаются не все профили и форматы; нативная проверка очистки процесса при выходе ещё нужна.
+
+[Ограничения и проверка на Windows](release/VLESS-WINDOWS.md) · [Конфиденциальность](PRIVACY.md#экспериментальный-vless)
+
 ## Графит
 
 ![Стартовая страница Vertune 0.6.0: графитовые панели, лавандовый акцент активной вкладки и фон «Северное сияние»](vertune-graphite.webp)

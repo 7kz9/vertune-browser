@@ -1,14 +1,32 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use reqwest::{Client, Response};
+use reqwest::{Client, ClientBuilder, Proxy, Response};
 use std::{borrow::Cow, collections::HashSet, sync::OnceLock, time::Duration};
 use url::Url;
 
 pub fn client() -> Client {
-    Client::builder()
+    client_with_proxy(None)
+}
+
+/// Preserve the default networking behavior unless a Vertune proxy is active.
+pub fn client_with_proxy(port: Option<u16>) -> Client {
+    let builder = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(40))
-        .build()
-        .expect("TLS")
+        .timeout(Duration::from_secs(40));
+    with_loopback_proxy(builder, port).build().expect("TLS")
+}
+
+pub(crate) fn with_loopback_proxy(builder: ClientBuilder, port: Option<u16>) -> ClientBuilder {
+    match port {
+        None => builder,
+        Some(port) => {
+            // Use one explicit HTTP proxy for HTTP and HTTPS. Keep the system
+            // proxy and NO_PROXY rules out of this browser-owned route.
+            let proxy = Proxy::all(format!("http://127.0.0.1:{port}"))
+                .expect("loopback proxy address")
+                .no_proxy(None);
+            builder.no_proxy().proxy(proxy)
+        }
+    }
 }
 pub fn web(s: &str) -> bool {
     Url::parse(s).is_ok_and(|u| {
@@ -276,5 +294,86 @@ mod tests {
         assert!(!telemetry_endpoint("c.go-mpulse.net", "/BOOMERANG/item"));
         assert!(!telemetry_endpoint("c.go-mpulse.net", "/boomerang"));
         assert!(!telemetry_endpoint("cdn.quantummetric.com", "/help"));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod proxy_tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, ErrorKind, Write},
+        net::TcpListener,
+        thread::{self, JoinHandle},
+        time::Instant,
+    };
+
+    pub(crate) fn recording_proxy(
+        count: usize,
+        response: &'static [u8],
+    ) -> (u16, JoinHandle<Vec<String>>) {
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = proxy.local_addr().unwrap().port();
+        proxy.set_nonblocking(true).unwrap();
+        let worker = thread::spawn(move || {
+            (0..count)
+                .map(|_| {
+                    let until = Instant::now() + Duration::from_secs(8);
+                    let stream = loop {
+                        match proxy.accept() {
+                            Ok((stream, _)) => break stream,
+                            Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < until => {
+                                thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(e) => panic!("missing local proxy request: {e}"),
+                        }
+                    };
+                    stream.set_nonblocking(false).unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let mut reader = BufReader::new(stream);
+                    let mut request = String::new();
+                    reader.read_line(&mut request).unwrap();
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                            break;
+                        }
+                    }
+                    reader.into_inner().write_all(response).unwrap();
+                    request.trim_end().to_owned()
+                })
+                .collect()
+        });
+        (port, worker)
+    }
+
+    pub(crate) fn assert_no_direct_connection(origin: &TcpListener) {
+        origin.set_nonblocking(true).unwrap();
+        assert!(
+            matches!(origin.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock),
+            "connected to the origin instead of using the configured proxy"
+        );
+    }
+
+    #[test]
+    fn loopback_proxy_gets_connect_and_never_falls_back_to_origin() {
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = origin.local_addr().unwrap();
+        let url = format!("https://{address}/");
+        let (port, requests) = recording_proxy(
+            1,
+            b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let client = client_with_proxy(Some(port));
+        runtime.block_on(async {
+            let request = || client.get(&url).timeout(Duration::from_secs(5)).send();
+            assert!(request().await.is_err(), "proxy must reject the tunnel");
+            assert_eq!(requests.join().unwrap(), [format!("CONNECT {address} HTTP/1.1")]);
+            assert!(request().await.is_err(), "proxy is no longer listening");
+        });
+        assert_no_direct_connection(&origin);
     }
 }

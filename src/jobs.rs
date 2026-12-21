@@ -23,13 +23,14 @@ impl Direct {
         rt: &tokio::runtime::Runtime,
         proxy: crate::Proxy,
         key: Option<u64>,
+        proxy_port: Option<u16>,
     ) -> Self {
         let job = Arc::new(Job::default());
         let j = job.clone();
         let dir = folder();
         let info = json!({"id":format!("d{id}"),"path":transfer::name(&url),"status":"active"});
         rt.spawn(async move {
-            let data = match transfer::run_saved(url, dir, id, j.clone(), key).await {
+            let data = match transfer::run_saved_with_proxy(url, dir, id, j.clone(), key, proxy_port).await {
                 Ok(path) => json!({"status":"complete","path":path}),
                 Err(message) => json!({"status":"stopped","message":message}),
             };

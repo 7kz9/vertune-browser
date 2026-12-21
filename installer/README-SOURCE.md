@@ -1,4 +1,4 @@
-# Vertune 0.6.0 Windows x64 setup
+# Vertune 0.6.10 Windows x64 setup
 
 The installer uses NSIS 3.11 or newer (AMD64 Unicode), Python 3.11+, and the
 unmodified corresponding Windows x64 portable ZIP. It is per-user, offline,
@@ -7,12 +7,12 @@ and does not change browser associations or install WebView2.
 ## Build and verify
 
 ```sh
-python3 build.py --portable Vertune-0.6.0-Windows-x64.zip \
+python3 build.py --portable Vertune-0.6.10-Windows-x64.zip \
   --sha256 <verified-portable-ZIP-digest> \
-  --out dist/Vertune-0.6.0-Setup-Windows-x64.exe
+  --out dist/Vertune-0.6.10-Setup-Windows-x64.exe
 python3 test-setup-model.py
-python3 package-delivery.py --exe dist/Vertune-0.6.0-Setup-Windows-x64.exe \
-  --portable Vertune-0.6.0-Windows-x64.zip --license-dir path/to/approved/licenses \
+python3 package-delivery.py --exe dist/Vertune-0.6.10-Setup-Windows-x64.exe \
+  --portable Vertune-0.6.10-Windows-x64.zip --license-dir path/to/approved/licenses \
   --sevenzip /path/to/7z --output-dir dist
 ```
 
@@ -41,7 +41,7 @@ Russian. The first page does not install anything; the directory page ends in
 an explicit Install button. Setup does not automatically launch the browser.
 Microsoft Edge WebView2 Runtime must already be installed.
 
-The default location is %LOCALAPPDATA%\Programs\Vertune\0.6.0. A custom local
+The default location is %LOCALAPPDATA%\Programs\Vertune\0.6.10. A custom local
 folder may have spaces; it must be empty or new, outside the browser's data
 profile, and have no file-system links on its path. Very long paths are rejected
 before setup to keep payload file paths within Win32 limits. If the selected

@@ -34,6 +34,9 @@ function initFeatures() {
     $('private').append(el('span', 'Приватно'));
     $('private').title = 'Ещё одно приватное окно';
   }
+  $('vpnRail').hidden = !!(mode.private || mode.safe);
+  $('vpnRail').dataset.phase = 'off';
+  $('vpnRail').title = 'VPN браузера · VLESS · выключен';
   policy();
 }
 $('private').onclick = () => send('incognito');
@@ -919,9 +922,357 @@ function applyShared(data) {
   sync();
   save();
 }
+// The VPN drawer never writes to the browser profile/sync or localStorage.
+// Only the native broker owns credentials. Replies contain presentation data only.
+const vpnPhases = {
+  off: 'Выключен', ready: 'Готов к подключению', loading: 'Загрузка подписки…',
+  connecting: 'Подключение…', active: 'Включён для вкладок', blocked: 'Трафик заблокирован',
+};
+const vpnRoutes = {
+  allTunnel: 'Все сайты через туннель',
+  domesticDirect: 'Российские домены напрямую',
+  domesticTunnel: 'Только российские домены через туннель',
+};
+const vpnAllowed = () => panel === 'vpn' && !mode.private && !mode.safe;
+function vpnPanel() {
+  if (!vpnAllowed()) return note('VPN доступен только в обычном окне Vertune.');
+  const overview = append(el('section'));
+  overview.className = 'vpn-overview';
+  const statusRow = overview.appendChild(el('div'));
+  statusRow.className = 'vpn-status-row';
+  const status = statusRow.appendChild(el('p', 'Проверяем состояние…'));
+  status.id = 'vpnPhase';
+  status.setAttribute('role', 'status');
+  const elapsed = statusRow.appendChild(el('time'));
+  elapsed.id = 'vpnElapsed';
+  elapsed.setAttribute('aria-label', 'Длительность сеанса');
+  elapsed.hidden = true;
+  const activeLocation = overview.appendChild(el('strong'));
+  activeLocation.id = 'vpnActiveLocation';
+  activeLocation.hidden = true;
+  const controls = overview.appendChild(el('div'));
+  controls.className = 'vpn-controls';
+  const scope = overview.appendChild(el('p', 'Доступность сервера проверяется при открытии сайта. VPN действует только в Vertune.'));
+  scope.id = 'vpnActiveScope';
+  scope.hidden = true;
+  const error = note('');
+  error.id = 'vpnError';
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+  const lastId = note('');
+  lastId.id = 'vpnLastId';
+  lastId.hidden = true;
+
+  function label(name, id) {
+    const node = append(el('label', name));
+    node.className = 'sectionTitle';
+    node.htmlFor = id;
+  }
+  function button(id, name, glyph, fn) {
+    const b = action(glyph, name, () => {
+      if (vpnAllowed() && !b.disabled && b.isConnected) fn();
+    });
+    b.id = id;
+    b.disabled = true; // Await the native snapshot before enabling commands.
+    return b;
+  }
+  function submit(cmd, data = null) {
+    if (!vpnAllowed()) return;
+    for (const b of content.querySelectorAll('button')) b.disabled = true;
+    send(cmd, data, 0);
+  }
+  const locationHeading = append(el('h3', 'Локации'));
+  locationHeading.id = 'vpnLocationHeading';
+  locationHeading.className = 'sectionTitle';
+  const locations = append(el('div'));
+  locations.id = 'vpnLocation';
+  locations.setAttribute('role', 'radiogroup');
+  locations.setAttribute('aria-labelledby', locationHeading.id);
+  const empty = append(el('p', 'Сначала импортируйте подписку или ключ.'));
+  empty.id = 'vpnLocationEmpty';
+  locations.hidden = true;
+  label('Маршрут для страниц', 'vpnRoute');
+  const route = append(el('select'));
+  route.id = 'vpnRoute';
+  for (const [value, name] of Object.entries(vpnRoutes)) route.add(new Option(name, value));
+  label('Ключ или подписка', 'vpnInput');
+  const input = field('vless://… или https://…');
+  input.id = 'vpnInput';
+  input.type = 'password';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.maxLength = 8192;
+  input.setAttribute('autocapitalize', 'none');
+  const deviceLabel = append(el('label'));
+  deviceLabel.className = 'vpn-device-id';
+  const deviceId = document.createElement('input');
+  deviceId.type = 'checkbox';
+  deviceId.id = 'vpnDeviceId';
+  deviceLabel.append(deviceId, document.createTextNode('Отправлять ID Vertune (HWID)'));
+  note('Только если подписка требует HWID. Случайный ID отправляется серверу подписки; он может занять слот устройства.');
+  const dnsLabel = append(el('label'));
+  dnsLabel.className = 'vpn-device-id';
+  const fallbackDns = document.createElement('input');
+  fallbackDns.type = 'checkbox';
+  fallbackDns.id = 'vpnFallbackDns';
+  dnsLabel.append(fallbackDns, document.createTextNode('Резервный DNS Google при таймауте'));
+  note('Только для импорта подписки. Google получит имя сервера, но не ссылку, ключ или ID.');
+
+  const importButton = button('vpnImport', 'Импортировать', 'plus', () => {
+    const value = input.value.trim();
+    if (!/^(?:vless|https):\/\/[^\s]+$/i.test(value)) {
+      input.focus();
+      return notify('Нужен один ключ vless:// или HTTPS-ссылка на подписку.');
+    }
+    input.value = '';
+    submit('vpnImport', {input: value, sendDeviceId: deviceId.checked && /^https:\/\//i.test(value), fallbackDns: fallbackDns.checked && /^https:\/\//i.test(value)});
+  });
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); importButton.click(); }
+  };
+  const configInput = append(el('input'));
+  configInput.type = 'file';
+  configInput.accept = '.json,.txt,application/json,text/plain';
+  configInput.hidden = true;
+  const configButton = button('vpnImportConfig', 'Импортировать JSON-файл…', 'folder-open', () => configInput.click());
+  configInput.onchange = async () => {
+    const file = configInput.files[0];
+    configInput.value = '';
+    if (!file || !vpnAllowed() || configButton.disabled || !configButton.isConnected) return;
+    if (file.size > 256 * 1024) return notify('Файл конфигурации слишком большой.');
+    let body;
+    try {
+      body = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer()).trim();
+    } catch {
+      return notify('Не удалось прочитать файл. Нужен JSON в кодировке UTF-8.');
+    }
+    if (!vpnAllowed() || configButton.disabled || !configButton.isConnected) return;
+    if (!/^[{\[]/.test(body)) return notify('В файле должен быть JSON-профиль Xray.');
+    input.value = '';
+    submit('vpnImport', {input:body, sendDeviceId:false, fallbackDns:false});
+  };
+  button('vpnRefresh', 'Обновить подписку', 'refresh-cw', () => submit('vpnRefresh', {sendDeviceId: deviceId.checked, fallbackDns:fallbackDns.checked}));
+  note('Ссылка на подписку загружается напрямую по HTTPS. Поддерживаются VLESS/TLS и VLESS/TCP/REALITY в ссылках и JSON. JSON-файл читается на этом компьютере, без отправки ID.');
+  const detail = append(el('details'));
+  detail.id = 'vpnExceptions';
+  detail.append(el('summary', 'Домены, которые всегда открываются напрямую'));
+  const desc = el('label', 'По одному домену в строке, без адресов страниц.');
+  desc.htmlFor = 'vpnDomains';
+  const domains = el('textarea');
+  domains.id = 'vpnDomains';
+  domains.rows = 3;
+  domains.maxLength = 8192;
+  domains.placeholder = 'example.org';
+  domains.spellcheck = false;
+  domains.autocomplete = 'off';
+  detail.append(desc, domains);
+  note('Российские домены здесь: .ru и .рф. Страна сервера не учитывается. Исключения идут напрямую при любом маршруте.');
+  const core = note('');
+  core.id = 'vpnCore';
+  button('vpnChooseCore', 'Выбрать файл Xray…', 'folder-open', () => submit('vpnChooseCore'));
+  note('При смене соединения вкладки открываются заново. Сначала сохраните текст, введённый на сайтах.');
+  const connect = button('vpnConnect', 'Подключить', 'play', () => {
+    const selected = locations.querySelector('input:checked');
+    if (!selected || selected.disabled) return;
+    const index = Number(selected.value);
+    if (!Number.isInteger(index) || index < 0 ||
+        !Object.hasOwn(vpnRoutes, route.value)) return;
+    const directDomains = domains.value.split(/[,;\s]+/u).filter(Boolean);
+    submit('vpnConnect', {index, route: route.value, directDomains});
+  });
+  connect.classList.add('primary');
+  const disconnect = button('vpnDisconnect', 'Отключить', 'pause', () => submit('vpnDisconnect'));
+  disconnect.title = 'Отключить и вернуться к обычной сети';
+  controls.append(connect, disconnect);
+  note('Если туннель оборвётся, защищённые страницы не должны переключаться на прямое соединение. Чтобы вернуться к обычной сети, отключите VPN.');
+  const forget = button('vpnForget', 'Забыть профиль и подписку', 'trash-2', () => {
+    if (!forget.dataset.confirm) {
+      forget.dataset.confirm = '1';
+      forget.querySelector('span').textContent = 'Подтвердить удаление профиля и подписки';
+      return;
+    }
+    delete forget.dataset.confirm;
+    forget.querySelector('span').textContent = 'Забыть профиль и подписку';
+    submit('vpnForget');
+  });
+  send('vpnStatus', null, 0);
+}
+
+// The broker returns fixed messages. Map known failures to actionable advice;
+// never print unfamiliar strings from a URL, a provider, or a failed process.
+function vpnMessage(error) {
+  if (!error) return '';
+  const known = [
+    'Неподдерживаемые локации пропущены.', 'Ссылка отсутствует или слишком длинная.',
+    'Файл конфигурации слишком большой.',
+    'Выберите xray.exe из официальной сборки Xray.', 'Сначала отключите текущее подключение.',
+    'Подключение отключено: обнаружено переопределение настроек WebView2.',
+    'Локация больше недоступна.', 'Завершите или отмените загрузки перед сменой маршрута.',
+    'Дождитесь загрузки подписки.',
+    'Провайдер запросил идентификатор устройства (HWID). Включите отправку ID и повторите импорт.',
+    'Провайдер не выдал серверы после отправки ID Vertune. Проверьте лимит устройств или уточните требования провайдера.',
+    'Не удалось сохранить ID Vertune. Запрос не отправлен.', 'Достигнут предел сохранённых ID Vertune.',
+    'Не удалось подготовить идентификатор Vertune.',
+    'ID можно отправить только серверу подписки по HTTPS.', 'Встроенное ядро Xray повреждено или заменено. Распакуйте пакет Vertune заново.', 'Xray остановился. Сайты не переключены на прямое соединение.',
+    'Хранилище недоступно. Изменения действуют до закрытия браузера.',
+    'Не удалось сохранить данные VLESS. Изменения действуют до закрытия браузера.',
+    'Не удалось открыть хранилище VLESS. Можно удалить сохранённые данные.',
+    'Не удалось удалить сохранённые данные VLESS.', 'Нужна обычная HTTPS-ссылка на подписку.',
+    'Адрес подписки должен быть доступным публичным HTTPS-сервером.',
+    'Сервер не отдал подписку. Проверьте ссылку и доступ.', 'Ответ подписки слишком большой.',
+    '[SUB-401] Сервер запросил авторизацию. Проверьте доступ к подписке.',
+    '[SUB-403] Сервер отказал в доступе. Проверьте подписку или регистрацию устройства.',
+    '[SUB-404] Сервер не нашёл эту подписку.',
+    '[SUB-410] Сервер сообщил, что подписка удалена.',
+    '[SUB-429] Сервер просит подождать перед повторным запросом.',
+    '[SUB-5XX] Ошибка на сервере подписки.',
+    '[SUB-ADDRESS] DNS не вернул подходящий публичный адрес. Запрос не отправлен.',
+    '[SUB-BODY] Сервер прервал передачу списка локаций.',
+    '[SUB-CLIENT] Не удалось запустить HTTPS-клиент. Запрос не отправлен.',
+    '[SUB-CONNECT] Не удалось установить HTTPS-соединение с сервером подписки.',
+    '[SUB-DNS-TIMEOUT] DNS не ответил вовремя. Запрос не отправлен.',
+    '[SUB-DOH] Резервный DNS Google не дал адрес. Запрос подписки не отправлен.',
+    '[SUB-DNS] Windows не смогла определить адрес сервера подписки. Запрос не отправлен.',
+    '[SUB-HTTPS] Запрос HTTPS завершился без ответа сервера.',
+    '[SUB-LINKS] В списке ссылок нет поддерживаемых профилей VLESS.',
+    '[SUB-JSON] В ответе JSON нет поддерживаемых профилей VLESS/TCP/REALITY.',
+    '[SUB-HTTP] Сервер не выдал подписку.',
+    '[SUB-REDIRECT] Сервер перенаправил запрос. Vertune не пересылает ID на другой адрес.',
+    '[SUB-TIMEOUT] Сервер не ответил по HTTPS вовремя.',
+  ];
+  if (known.includes(error)) return error;
+  if (typeof error !== 'string') return 'Не удалось выполнить действие.';
+  if (/transport|TCP or WebSocket|certificate-verified|unsupported/i.test(error))
+    return '[SUB-PROTOCOL] Этот профиль не поддерживается. Нужен VLESS с проверяемым TLS либо VLESS/TCP/REALITY с поддерживаемыми параметрами.';
+  if (/import limit|no servers|VLESS link|malformed|subscription/i.test(error))
+    return '[SUB-FORMAT] Не удалось прочитать список локаций. Проверьте формат и размер подписки.';
+  if (/exception|direct-routing|исключени/i.test(error))
+    return 'Проверьте исключения: до 40 доменов, без адресов страниц и IP.';
+  if (error === 'Could not safely bind Xray to the Vertune process.')
+    return 'Windows не разрешила привязать Xray к Vertune. VPN не запущен.';
+  if (/xray|core|proxy listener|proxy port/i.test(error))
+    return 'Не удалось запустить Xray. Проверьте выбранный xray.exe из официального дистрибутива.';
+  return 'Не удалось выполнить действие. Проверьте ссылку, маршрут и файл Xray.';
+}
+
+function vpnPlace(label) {
+  const match = /^(\p{Regional_Indicator}{2})\s*/u.exec(label);
+  if (!match || match[0].length === label.length) return {name:label, country:''};
+  const country = Array.from(match[1], c => String.fromCharCode(c.codePointAt(0) - 0x1f1e6 + 65)).join('');
+  return {name:label.slice(match[0].length), country};
+}
+
+function vpnDuration(seconds) {
+  const padded = v => String(v).padStart(2, '0');
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(padded).join(':');
+}
+
+function updateVpnPanel(v) {
+  const phase = $('vpnPhase');
+  if (!phase || !v || !Object.hasOwn(vpnPhases, v.phase) || !Array.isArray(v.locations)) return;
+  const locations = $('vpnLocation'), route = $('vpnRoute'), domains = $('vpnDomains');
+  const busy = ['loading', 'connecting'].includes(v.phase);
+  const lock = busy || ['active', 'blocked'].includes(v.phase);
+  const cancellable = ['connecting', 'active', 'blocked'].includes(v.phase);
+  // Only short, printable labels are expected. Never echo URI-like data, UUIDs,
+  // query fragments, or an arbitrary native error (which might contain a key).
+  const labels = v.locations.slice(0, 512).map((item, i) => {
+    const name = typeof item?.label === 'string' ? item.label.trim() : '';
+    return !name || name.length > 100 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069:/@?#=\\<>]|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i.test(name)
+      ? 'Локация ' + (i + 1) : name;
+  });
+  const selected = Number.isInteger(v.selected) && v.selected >= 0 && v.selected < labels.length ? v.selected : 0;
+  const listKey = JSON.stringify(labels);
+  if (locations.dataset.list !== listKey) {
+    locations.dataset.list = listKey;
+    delete locations.dataset.selected;
+    locations.replaceChildren();
+    labels.forEach((text, i) => {
+      const row = el('label');
+      row.className = 'vpn-location-card';
+      const radio = el('input');
+      radio.type = 'radio';
+      radio.name = 'vpn-location';
+      radio.value = String(i);
+      radio.setAttribute('aria-label', text);
+      const place = vpnPlace(text);
+      const tile = el('span', place.country);
+      tile.className = 'vpn-location-tile';
+      tile.setAttribute('aria-hidden', 'true');
+      if (!place.country) icon(tile, 'globe');
+      const name = el('span', place.name);
+      name.className = 'vpn-location-name';
+      row.append(tile, name, radio);
+      locations.append(row);
+    });
+  }
+  locations.hidden = !labels.length;
+  $('vpnLocationEmpty').hidden = !!labels.length;
+  const radios = Array.from(locations.querySelectorAll('input'));
+  if (locations.dataset.selected !== String(selected)) {
+    locations.dataset.selected = String(selected);
+    if (radios[selected]) radios[selected].checked = true;
+  }
+  radios.forEach((radio, i) => {
+    radio.disabled = busy;
+    radio.parentElement.classList.toggle('is-active', v.phase === 'active' && i === selected);
+  });
+  // A status tick must not overwrite edits that haven't been applied yet.
+  const nativeRoute = Object.hasOwn(vpnRoutes, v.route) ? v.route : 'allTunnel';
+  if (route.dataset.snapshot !== nativeRoute) { route.value = route.dataset.snapshot = nativeRoute; }
+  const exceptions = (Array.isArray(v.directDomains) ? v.directDomains : [])
+    .filter(x => typeof x === 'string' && /^[\p{L}\p{M}\p{N}.-]{1,253}$/u.test(x)).slice(0, 256).join('\n');
+  if (domains.dataset.snapshot !== exceptions) { domains.value = domains.dataset.snapshot = exceptions; }
+  const status = 'VPN: ' + vpnPhases[v.phase];
+  if (phase.textContent !== status) phase.textContent = status;
+  phase.dataset.phase = v.phase;
+  const active = v.phase === 'active';
+  $('vpnActiveScope').hidden = !active;
+  const activeLocation = $('vpnActiveLocation');
+  activeLocation.hidden = !active || !labels[selected];
+  if (!activeLocation.hidden) {
+    const name = 'Локация: ' + vpnPlace(labels[selected]).name;
+    if (activeLocation.textContent !== name) activeLocation.textContent = name;
+  } else if (activeLocation.textContent) activeLocation.textContent = '';
+  const elapsed = $('vpnElapsed');
+  elapsed.hidden = !(active && Number.isSafeInteger(v.connectedSeconds) && v.connectedSeconds >= 0);
+  const duration = elapsed.hidden ? '' : vpnDuration(v.connectedSeconds);
+  if (elapsed.textContent !== duration) elapsed.textContent = duration;
+  if (!elapsed.hidden) elapsed.dateTime = 'PT' + v.connectedSeconds + 'S';
+  else elapsed.removeAttribute('datetime');
+  const err = $('vpnError');
+  err.hidden = !v.error;
+  // The host may report a safe short code or message; unknown values are never interpolated.
+  const message = vpnMessage(v.error);
+  const lastId = $('vpnLastId');
+  lastId.hidden = !v.error || typeof v.lastIdRequested !== 'boolean';
+  lastId.textContent = v.lastIdRequested === true
+    ? 'Последняя попытка: отправка ID была выбрана.'
+    : 'Последняя попытка: отправка ID не была выбрана.';
+  if (err.textContent !== message) err.textContent = message;
+  const bundledCore = typeof v.bundledCore === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v.bundledCore)
+    ? v.bundledCore : '';
+  $('vpnCore').textContent = bundledCore ? 'Xray-core ' + bundledCore + ' в комплекте'
+    : v.coreReady ? 'Xray: файл выбран' : 'Для подключения выберите доверенный файл xray.exe.';
+  $('vpnChooseCore').hidden = !!bundledCore;
+  $('vpnInput').disabled = $('vpnDeviceId').disabled = $('vpnFallbackDns').disabled = lock;
+  $('vpnImport').disabled = $('vpnImportConfig').disabled = $('vpnChooseCore').disabled = lock;
+  $('vpnRefresh').disabled = lock || !v.hasSubscription;
+  route.disabled = domains.disabled = busy;
+  $('vpnConnect').disabled = busy || !labels.length || !v.coreReady;
+  const connect = $('vpnConnect');
+  const connectLabel = active ? 'Сменить локацию' : 'Подключить';
+  if (connect.lastElementChild.textContent !== connectLabel) connect.lastElementChild.textContent = connectLabel;
+  connect.setAttribute('aria-label', active ? 'Переключить локацию или маршрут' : connectLabel);
+  connect.title = active ? 'Применить выбранную локацию или маршрут' : connectLabel;
+  $('vpnDisconnect').disabled = !cancellable;
+  $('vpnForget').disabled = lock || (!labels.length && !v.hasSubscription && !v.coreReady && !v.error);
+}
+
 function renderFeature(key) {
   const f = {
     privacy,
+    vpn: vpnPanel,
     memory,
     extensions: extensionPanel,
     downloads: downloadsPanel,
@@ -936,6 +1287,36 @@ function renderFeature(key) {
 }
 function handleEvent(key, id, v, extra) {
   switch (key) {
+    case 'vpnResetTabs': {
+      if (id !== 0 || !ready || mode.private || mode.safe || typeof v?.reload !== 'boolean') break;
+      // The native host already destroyed page views. Keep tab URLs/titles but
+      // don't send close or recreate background pages on the old connection.
+      live.clear(); sleeping.clear(); loading.clear(); tabAudio.clear();
+      sleepPending.clear(); lastUsed.clear(); splitId = 0;
+      const t = current();
+      if (!t) break;
+      failedTabs.delete(t.id);
+      vpnPausedTab = !v.reload && t.url ? t.id : 0;
+      if (v.reload) {
+        live.add(t.id);
+        send('show', t.url, t.id);
+      } else {
+        const message = v.blocked === true ? 'Туннель недоступен. Прямое подключение не включено.'
+          : 'VPN отключён. Если открыть или обновить вкладку, она загрузится через обычную сеть.';
+        $('vpnPausedHint').textContent = message;
+        notify(message);
+      }
+      sync();
+      break;
+    }
+    case 'vpnStatus':
+      if (id === 0 && !mode.private && !mode.safe && v && Object.hasOwn(vpnPhases, v.phase)) {
+        const rail = $('vpnRail');
+        rail.dataset.phase = v.phase;
+        rail.title = 'VPN браузера · ' + vpnPhases[v.phase];
+        if (panel === 'vpn') updateVpnPanel(v);
+      }
+      break;
     case 'cosmeticRules': case 'cosmeticPreviewed': case 'cosmeticCandidate': case 'cosmeticCancelled': case 'cosmeticError':
       receiveCosmetic(key, id, v, extra);
       break;
@@ -1038,7 +1419,8 @@ function setPanelPolling() {
   clearInterval(panelTimer);
   const query = { downloads: 'downloadList', memory: 'memory' }[panel];
   if (document.hidden) return;
-  if (panel === 'privacy') panelTimer = setInterval(requestBlockingStats, 1200);
+  if (panel === 'vpn' && !mode.private && !mode.safe) panelTimer = setInterval(() => send('vpnStatus', null, 0), 1000);
+  else if (panel === 'privacy') panelTimer = setInterval(requestBlockingStats, 1200);
   else if (query) panelTimer = setInterval(() => send(query), 1200);
 }
 document.addEventListener('visibilitychange', setPanelPolling);

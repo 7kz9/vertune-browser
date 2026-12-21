@@ -13,11 +13,11 @@ Target amd64-unicode
   !error "Provide output EXE path"
 !endif
 
-!define PRODUCT "Vertune 0.6.0"
-!define VERSION "0.6.0"
-!define APPKEY "Software\Vertune\Installer\0.6.0"
-!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Vertune.Browser.0.6.0"
-!define INSTAPP "$LOCALAPPDATA\Programs\Vertune\0.6.0"
+!define PRODUCT "Vertune 0.6.10"
+!define VERSION "0.6.10"
+!define APPKEY "Software\Vertune\Installer\0.6.10"
+!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Vertune.Browser.0.6.10"
+!define INSTAPP "$LOCALAPPDATA\Programs\Vertune\0.6.10"
 !define STARTAPP "$SMPROGRAMS\Vertune.lnk"
 !ifndef ART
   !define ART "${__FILEDIR__}/art"
@@ -48,11 +48,11 @@ CRCCheck force
 ShowInstDetails show
 ShowUninstDetails show
 BrandingText "Vertune"
-VIProductVersion "0.6.0.0"
+VIProductVersion "0.6.10.0"
 VIAddVersionKey "ProductName" "Vertune"
-VIAddVersionKey "FileDescription" "Vertune 0.6.0 Windows x64 setup"
-VIAddVersionKey "FileVersion" "0.6.0"
-VIAddVersionKey "ProductVersion" "0.6.0"
+VIAddVersionKey "FileDescription" "Vertune 0.6.10 Windows x64 setup"
+VIAddVersionKey "FileVersion" "0.6.10"
+VIAddVersionKey "ProductVersion" "0.6.10"
 VIAddVersionKey "LegalCopyright" "Vertune contributors"
 !define MUI_ICON "${PAYLOAD}/vertune.ico"
 !define MUI_UNICON "${PAYLOAD}/vertune.ico"
