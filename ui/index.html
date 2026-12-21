@@ -34,6 +34,7 @@
 </header>
 <nav id="leftSidebar" aria-label="Левая боковая панель">
  <button id="hideLeftSidebar" type="button" class="sidebar-quick" data-sidebar-toggle aria-controls="leftSidebar" aria-expanded="true" aria-label="Скрыть левую боковую панель" title="Скрыть левую боковую панель" data-icon="panel-left-close"></button>
+ <button id="vpnRail" data-panel="vpn" data-icon="globe" title="VPN браузера · VLESS · выключен" aria-label="VPN браузера · VLESS" hidden></button>
  <button data-panel="memory" title="Память и спящие вкладки" data-icon="cpu"></button>
  <button data-panel="notes" title="Заметки" data-icon="notebook-pen"></button>
  <div class="rule"></div>
@@ -46,6 +47,7 @@
  <div class="stage">
  <div class="center">
  <div class="brand"><img src="/art/mark.png" alt="" width="58" height="58">Vertune</div>
+ <div id="vpnPaused" role="status" hidden><span id="vpnPausedHint"></span><button type="button" id="vpnResume">Открыть вкладку</button></div>
  <div id="pageFailure" role="status" hidden><strong>Не удалось открыть страницу</strong><span id="failedAddress"></span><button type="button" id="retryPage">Повторить</button></div>
  <div class="glow"><form id="search">
  <i data-icon="search"></i>

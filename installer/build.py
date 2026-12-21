@@ -9,7 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-VERSION = "0.6.0"
+VERSION = "0.6.10"
 PRODUCT = f"Vertune-{VERSION}"
 FILES = (
     "vertune.exe", "WebView2Loader.dll", "vertune.ico", "README.md", "LICENSE", "Private.cmd",

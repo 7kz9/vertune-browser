@@ -70,13 +70,15 @@ async fn write_range(
     }
     f.flush().map_err(err)
 }
-async fn fetch(url: &str, path: &Path, job: Arc<Job>) -> Result<()> {
-    let c = Client::builder()
+pub fn client_with_proxy(port: Option<u16>) -> Result<Client> {
+    let builder = Client::builder()
         .connect_timeout(Duration::from_secs(12))
         .read_timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .map_err(err)?;
+        .redirect(reqwest::redirect::Policy::limited(5));
+    crate::network::with_loopback_proxy(builder, port).build().map_err(err)
+}
+
+async fn fetch(c: Client, url: &str, path: &Path, job: Arc<Job>) -> Result<()> {
     let probe = c
         .get(url)
         .header(RANGE, "bytes=0-0")
@@ -211,9 +213,21 @@ pub async fn run_saved(
     job: Arc<Job>,
     key: Option<u64>,
 ) -> Result<PathBuf> {
+    run_saved_with_proxy(url, folder, id, job, key, None).await
+}
+
+pub async fn run_saved_with_proxy(
+    url: String,
+    folder: PathBuf,
+    id: u64,
+    job: Arc<Job>,
+    key: Option<u64>,
+    proxy_port: Option<u16>,
+) -> Result<PathBuf> {
     if !crate::network::web(&url) {
         return Err("Нужна прямая HTTP(S)-ссылка".into());
     }
+    let client = client_with_proxy(proxy_port)?;
     std::fs::create_dir_all(&folder).map_err(err)?;
     let temp = if let Some(k) = key {
         folder.join(format!(".luma-resume-{k}.part"))
@@ -226,9 +240,9 @@ pub async fn run_saved(
     let _holder = if key.is_some() { Some(saved_guard(&temp)?) } else { None };
     let result = async {
         if key.is_some() {
-            resumable(&url, &temp, job.clone()).await?
+            resumable(client, &url, &temp, job.clone()).await?
         } else {
-            fetch(&url, &temp, job.clone()).await?
+            fetch(client, &url, &temp, job.clone()).await?
         }
         job.check().await?;
         #[cfg(windows)]
@@ -366,11 +380,8 @@ async fn ranged_prefix(c: &Client, url: &Url, tag: &str, size: u64, path: &Path,
     }
     Ok(true)
 }
-async fn resumable(url: &str, path: &Path, job: Arc<Job>) -> Result<()> {
+async fn resumable(c: Client, url: &str, path: &Path, job: Arc<Job>) -> Result<()> {
     let meta = path.with_extension("etag");
-    let c = Client::builder().connect_timeout(Duration::from_secs(12))
-        .read_timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::limited(5))
-        .build().map_err(err)?;
     job.check().await?;
     let probe = c.get(url).header(RANGE, "bytes=0-0").header(ACCEPT_ENCODING, "identity")
         .send().await.map_err(|_| "Сбой соединения")?;
@@ -414,4 +425,47 @@ fn checkpoint_metadata_never_stores_urls_or_resumes_signed_or_redirected_request
     assert!(checkpoint_meta(url, "https://cdn.test/asset.bin", tag).is_empty());
     assert!(checkpoint_meta("https://x.test/file?token=redacted", "https://x.test/file?token=redacted", tag).is_empty());
     assert!(checkpoint_meta(url, url, "W/\"weak\"").is_empty());
+}
+
+#[test]
+fn saved_and_unsaved_downloads_share_the_explicit_proxy_and_fail_closed() {
+    use crate::network::proxy_tests::{assert_no_direct_connection, recording_proxy};
+    use std::net::TcpListener;
+
+    let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = origin.local_addr().unwrap();
+    let url = format!("http://{address}/file");
+    let (port, requests) = recording_proxy(
+        2,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nproxy",
+    );
+    let folder = std::env::temp_dir().join(format!("vertune-proxy-test-{}-{port}", std::process::id()));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let download = |id, key| {
+            run_saved_with_proxy(
+                url.clone(),
+                folder.clone(),
+                id,
+                Arc::new(Job::default()),
+                key,
+                Some(port),
+            )
+        };
+        for (id, key) in [(1, None), (2, Some(2))] {
+            let file = download(id, key).await.unwrap();
+            assert_eq!(std::fs::read(file).unwrap(), b"proxy");
+        }
+        let line = format!("GET {url} HTTP/1.1");
+        assert_eq!(requests.join().unwrap(), [line.clone(), line]);
+        for (id, key) in [(3, None), (4, Some(4))] {
+            let result = tokio::time::timeout(Duration::from_secs(5), download(id, key)).await;
+            assert!(result.expect("the closed proxy should fail immediately").is_err());
+        }
+    });
+    assert_no_direct_connection(&origin);
+    std::fs::remove_dir_all(folder).unwrap();
 }

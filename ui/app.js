@@ -72,6 +72,7 @@ let state = defaults(),
   ready = false;
 // Focus is a window mode, not a profile setting.
 let focusTabs = false;
+let vpnPausedTab = 0;
 const failedTabs = new Set();
 const cache = new Map(),
   loading = new Set();
@@ -131,7 +132,9 @@ function sync() {
   $('tabs').setAttribute('aria-label', 'Поиск по вкладкам · ' + state.tabs.length);
   $('focusCaption').textContent = $('focusCaption').title = title(t);
   const failed = failedTabs.has(t.id);
-  $('start').hidden = !!t.url && !failed;
+  const paused = vpnPausedTab === t.id && !!t.url;
+  $('start').hidden = !!t.url && !failed && !paused;
+  $('vpnPaused').hidden = !paused;
   $('pageFailure').hidden = !failed;
   if (failed) $('failedAddress').textContent = t.url;
   if (document.activeElement !== $('address')) $('address').value = t.url;
@@ -145,6 +148,7 @@ function sync() {
   if (panel === 'tabs') refreshTabList();
 }
 function select(t, cmd = 'show') {
+  vpnPausedTab = 0;
   if (state.active !== t.id || cmd === 'go') cosmeticInvalidate();
   hide();
   $('address').blur();
@@ -191,6 +195,16 @@ function closeTab(t) {
   }
 }
 function go(s) {
+  // A pasted VLESS credential is never a search query or a history entry.
+  if (/^\s*vless:\/\//i.test(s)) {
+    $('q').value = '';
+    $('address').value = current()?.url || '';
+    if (mode.private || mode.safe) return notify('Импорт VLESS доступен в обычном окне.');
+    openPanel('vpn', document.querySelector('header [data-panel="settings"]'));
+    $('vpnInput').value = s.trim();
+    $('vpnInput').focus();
+    return;
+  }
   const url = destination(s);
   if (!url) return;
   const t = current();
@@ -417,6 +431,7 @@ const labels = {
   history: 'История',
   notes: 'Заметки',
   privacy: 'Защита и разрешения',
+  vpn: 'VPN браузера · VLESS',
   memory: 'Память',
   extensions: 'Расширения',
   share: 'Синхронизация',
@@ -431,6 +446,8 @@ let panelSide = null;
 let drawerGeneration = 0;
 function hide() {
   if (!panel) return;
+  // A hidden drawer is still in the DOM. Remove any unsubmitted credential.
+  if (panel === 'vpn') content.replaceChildren();
   if (panel === 'privacy') clearCosmeticPreview();
   panel = '';
   panelTrigger = null;
@@ -677,6 +694,7 @@ function render() {
       action('eye-off', 'Новое приватное окно', () => send('incognito'));
       for (const [key, glyph] of [
         ['privacy', 'shield-check'],
+        ...(!mode.private && !mode.safe ? [['vpn', 'globe']] : []),
         ['extensions', 'puzzle'],
         ['memory', 'cpu'],
         ['notes', 'notebook-pen'],
@@ -772,7 +790,8 @@ $('home').onclick = () => {
 };
 for (const id of ['min', 'max', 'back', 'forward']) $(id).onclick = () => send(id);
 $('retryPage').onclick = retryPage;
-$('reload').onclick = () => failedTabs.has(state.active) ? retryPage() : send('reload');
+$('vpnResume').onclick = () => { if (vpnPausedTab === state.active) select(current()); };
+$('reload').onclick = () => vpnPausedTab === state.active ? select(current()) : failedTabs.has(state.active) ? retryPage() : send('reload');
 $('quit').onclick = shutdown;
 $('drag').onmousedown = (e) => {
   if (e.button === 0) send('drag');

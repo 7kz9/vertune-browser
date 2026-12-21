@@ -4,6 +4,9 @@ mod native;
 use vertune::network;
 mod jobs;
 mod startup;
+mod vless_app;
+mod bundled_xray;
+mod vless_store;
 use vertune::profile;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -69,6 +72,7 @@ fn page(
     safe: bool,
     private: bool,
     engine: &engine::Engine,
+    vpn_port: Option<u16>,
 ) -> Result<WebView, String> {
     let (title, load, popup, download, source) = (
         proxy.clone(),
@@ -77,10 +81,15 @@ fn page(
         proxy.clone(),
         proxy.clone(),
     );
+    let args = if let Some(port) = vpn_port {
+        // No DIRECT fallback. Runtime-dependent UDP mitigations do not make
+        // this an OS VPN; WebView2's built-in local loopback exemptions remain.
+        format!("--proxy-server=http://127.0.0.1:{port} --disable-quic --force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+    } else if safe { "--disable-gpu".to_owned() } else { String::new() };
     let view = WebViewBuilder::with_web_context(ctx)
-        .with_additional_browser_args(if safe { "--disable-gpu" } else { "" })
+        .with_additional_browser_args(args)
         .with_incognito(private)
-        .with_browser_extensions_enabled(!private && !safe)
+        .with_browser_extensions_enabled(!private && !safe && vpn_port.is_none())
         .with_visible(false)
         .with_focused(false)
         // Enable the engine’s Ctrl+wheel page zoom, not zoom of the shell.
@@ -302,7 +311,18 @@ fn run() -> wry::Result<()> {
         .enable_all()
         .build()
         .unwrap();
-    let client = network::client();
+    let mut client = network::client();
+    let mut vpn = vless_app::Vless::new(&root, !private && !safe);
+    let mut vpn_context: Option<WebContext> = None;
+    let vpn_import_result = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let mut favicon_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    if !private && !safe {
+        let tick = proxy.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if tick.send_event(json!(["vpnWatch",0,null])).is_err() { break; }
+        });
+    }
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(3));
     let mut pages: HashMap<u64, WebView> = HashMap::new();
     let mut sleep_exceptions = HashSet::<String>::new();
@@ -346,11 +366,13 @@ fn run() -> wry::Result<()> {
         *flow = ControlFlow::Wait;
         let old = active;
         let old_left = left;
+        let mut vpn_reset = None;
         match event {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                vpn.disconnect();
                 if !mounted {
                     writer.finish();
                     *flow = ControlFlow::Exit;
@@ -410,6 +432,7 @@ fn run() -> wry::Result<()> {
                         return;
                     }
                     "quit" => {
+                        vpn.disconnect();
                         if !safe && !private {
                             writer.save(&v[2]);
                         }
@@ -480,7 +503,79 @@ fn run() -> wry::Result<()> {
                         }
                         return;
                     }
+                    "vpnStatus" if !safe && !private => {
+                        emit(&ui, &vpn.status());
+                        return;
+                    }
+                    "vpnImport" | "vpnRefresh" if !safe && !private => {
+                        let input = if cmd == "vpnImport" { v[2]["input"].as_str() } else { None };
+                        if cmd == "vpnImport" && input.is_none() { return; }
+                        if let Some((input, identity)) = vpn.begin_import(&root, input, v[2]["sendDeviceId"] == true) {
+                            let fallback_dns = v[2]["fallbackDns"] == true;
+                            let tx = proxy.clone();
+                            let output = vpn_import_result.clone();
+                            rt.spawn(async move {
+                                let result = vless_app::import(input, identity, fallback_dns).await;
+                                if let Ok(mut slot) = output.lock() { *slot = Some(result); }
+                                let _ = tx.send_event(json!(["vpnImportDone",0,null]));
+                            });
+                        }
+                        emit(&ui, &vpn.status());
+                        return;
+                    }
+                    "vpnImportDone" if !safe && !private => {
+                        if let Some(result) = vpn_import_result.lock().ok().and_then(|mut slot|slot.take()) {
+                            vpn.finish_import(&root, result);
+                        }
+                        emit(&ui, &vpn.status());
+                        return;
+                    }
+                    "vpnChooseCore" if !safe && !private && vpn.port.is_none() => {
+                        if let Some(path) = vless_app::choose_core() { vpn.core(&root, path); }
+                        emit(&ui, &vpn.status());
+                        return;
+                    }
+                    "vpnForget" if !safe && !private => {
+                        vpn.forget(&root);
+                        emit(&ui, &vpn.status());
+                        return;
+                    }
+                    "vpnConnect" if !safe && !private => {
+                        let has_download = direct.iter().map(jobs::Direct::info)
+                            .chain(engine.list_downloads()).any(|j|matches!(j["status"].as_str(),Some("active"|"paused")));
+                        if has_download {
+                            vpn.error = Some("Завершите или отмените загрузки перед сменой маршрута.");
+                        } else {
+                            match vpn.connect(&root, &v[2]) {
+                                Ok(()) => {
+                                    let port = vpn.port.expect("proxy port after connect");
+                                    let instance = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+                                    vpn_context = Some(WebContext::new(Some(web_root.join("VlessWeb").join(format!("{instance}-{port}")))));
+                                    vpn_reset = Some(true);
+                                }
+                                Err(error) => vpn.error = Some(error),
+                            }
+                        }
+                        emit(&ui, &vpn.status());
+                    }
+                    "vpnDisconnect" if !safe && !private => {
+                        if vpn.port.is_some() {
+                            vpn.disconnect();
+                            vpn_reset = Some(false);
+                        }
+                        emit(&ui, &vpn.status());
+                    }
+                    "vpnWatch" if !safe && !private => {
+                        if vpn.check() {
+                            vpn_reset = Some(false);
+                            emit(&ui, &vpn.status());
+                        } else { return; }
+                    }
                     "go" | "show" => {
+                        if vpn.blocked() && network::web(arg) {
+                            emit(&ui,&json!(["pageError",id,"VLESS недоступен. Прямое соединение выключено."]));
+                            return;
+                        }
                         if cmd == "go" {
                             drawer_watch.stop(id, &pages);
                         }
@@ -506,8 +601,12 @@ fn run() -> wry::Result<()> {
                                     }
                                 }
                             } else {
+                                let page_ctx = if vpn.port.is_some() {
+                                    let Some(context) = vpn_context.as_mut() else { return };
+                                    context
+                                } else { &mut ctx };
                                 match page(
-                                    &window, &mut ctx, id, arg, &proxy, safe, private, &engine,
+                                    &window, page_ctx, id, arg, &proxy, safe, private, &engine, vpn.port,
                                 ) {
                                     Ok(p) => {
                                         pages.insert(id, p);
@@ -578,18 +677,20 @@ fn run() -> wry::Result<()> {
                         return;
                     }
                     "favicon" => {
+                        if vpn.blocked() { return; }
+                        favicon_tasks.retain(|task| !task.is_finished());
                         let (tx, c, site, limit) = (
                             proxy.clone(),
                             client.clone(),
                             arg.to_string(),
                             permits.clone(),
                         );
-                        rt.spawn(async move {
+                        favicon_tasks.push(rt.spawn(async move {
                             let _permit = limit.acquire_owned().await;
                             if let Some(data) = network::favicon(c, site.clone()).await {
                                 let _ = tx.send_event(json!(["icon", 0, site, data]));
                             }
-                        });
+                        }));
                         return;
                     }
                     "policy" => {
@@ -753,6 +854,10 @@ fn run() -> wry::Result<()> {
                         return;
                     }
                     "incognito" => {
+                        if vpn.port.is_some() {
+                            emit(&ui,&json!(["failure",0,"В этой версии приватные окна недоступны при включённом VLESS."]));
+                            return;
+                        }
                         if std::env::current_exe()
                             .and_then(|path| {
                                 std::process::Command::new(path).arg("--private").spawn()
@@ -872,6 +977,10 @@ fn run() -> wry::Result<()> {
                         return;
                     }
                     "fetch" => {
+                        if vpn.blocked() {
+                            emit(&ui,&json!(["failure",0,"VLESS недоступен. Загрузка не начата."]));
+                            return;
+                        }
                         if network::web(arg)
                             && direct
                                 .iter()
@@ -886,7 +995,8 @@ fn run() -> wry::Result<()> {
                                 direct.len() as u64,
                                 &rt,
                                 proxy.clone(),
-                                if private || safe { None } else { v[3].as_u64() },
+                                if private || safe || vpn.port.is_some() { None } else { v[3].as_u64() },
+                                vpn.port,
                             ))
                         } else {
                             if v[3].is_number() {
@@ -986,6 +1096,10 @@ fn run() -> wry::Result<()> {
                         return;
                     }
                     "extension" if !private && !safe => {
+                        if vpn.port.is_some() {
+                            emit(&ui,&json!(["failure",0,"Расширения недоступны в экспериментальном профиле VLESS."]));
+                            return;
+                        }
                         if manager.is_none() && pages.is_empty() {
                             manager = WebViewBuilder::with_web_context(&mut ctx)
                                 .with_additional_browser_args("")
@@ -1064,6 +1178,33 @@ fn run() -> wry::Result<()> {
                 }
             }
             _ => return,
+        }
+        if let Some(reload) = vpn_reset {
+            drawer_watch.reset(&pages);
+            clear_cosmetic_preview(&mut preview, &mut preview_generation, &pages, None);
+            picking = None;
+            for &id in pages.keys() { engine.forget_view(id); }
+            pages.clear();
+            manager = None;
+            for task in favicon_tasks.drain(..) { task.abort(); }
+            for job in &direct {
+                if matches!(job.info()["status"].as_str(),Some("active"|"paused")) { job.control("cancel"); }
+            }
+            for item in engine.list_downloads() {
+                if matches!(item["status"].as_str(),Some("active"|"paused")) {
+                    if let Some(i) = item["id"].as_str().and_then(|i|i.strip_prefix('w')).and_then(|i|i.parse().ok()) {
+                        engine.manage(i,"cancel");
+                    }
+                }
+            }
+            if vpn.port.is_none() { vpn_context = None; }
+            client = network::client_with_proxy(vpn.port);
+            sleep_loading.clear();
+            sleep_pending.clear();
+            audio_known.clear();
+            suspended.clear();
+            left = 0;
+            emit(&ui,&json!(["vpnResetTabs",0,{"reload":reload,"blocked":vpn.blocked()}]));
         }
         if old != active || old_left != left {
             for tab in [active, left] {
